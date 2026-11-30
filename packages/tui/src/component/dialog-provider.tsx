@@ -16,6 +16,7 @@ import { isConsoleManagedProvider } from "../util/provider-origin"
 import { useConnected } from "./use-connected"
 import { useBindings } from "../keymap"
 import { useClipboard } from "../context/clipboard"
+import { Spinner } from "./spinner"
 
 // DeV: providers with a free tier first, so anyone can start without paying.
 const FREE_TIER = [
@@ -190,6 +191,7 @@ export function createDialogProviderOptions() {
                   providerID,
                   auth: { type: "api", key: process.env[shellKey] ?? "" },
                 })
+                dialog.replace(() => <Connecting />)
                 await sdk.client.instance.dispose()
                 await sync.bootstrap()
                 return dialog.replace(() => <DialogModel providerID={providerID} />)
@@ -329,6 +331,7 @@ function AutoMethod(props: AutoMethodProps) {
       dialog.clear()
       return
     }
+    dialog.replace(() => <Connecting />)
     await sdk.client.instance.dispose()
     await sync.bootstrap()
     dialog.replace(() => <DialogModel providerID={props.providerID} />)
@@ -380,6 +383,7 @@ function CodeMethod(props: CodeMethodProps) {
           code: value,
         })
         if (!error) {
+          dialog.replace(() => <Connecting />)
           await sdk.client.instance.dispose()
           await sync.bootstrap()
           dialog.replace(() => <DialogModel providerID={props.providerID} />)
@@ -446,6 +450,7 @@ function ApiMethod(props: ApiMethodProps) {
             ...(props.metadata ? { metadata: props.metadata } : {}),
           },
         })
+        dialog.replace(() => <Connecting />)
         await sdk.client.instance.dispose()
         await sync.bootstrap()
         if (props.providerID === "freellmapi" && !sync.data.provider_next.connected.includes("freellmapi")) {
@@ -525,4 +530,18 @@ async function PromptsMethod(props: PromptsMethodProps) {
     inputs[prompt.key] = value
   }
   return inputs
+}
+
+// Shown while DeV restarts with the new login and loads its models, which takes a few seconds; without it the
+// dialog looked stuck.
+function Connecting() {
+  const { theme } = useTheme()
+  return (
+    <box paddingLeft={2} paddingRight={2} paddingBottom={1} gap={1}>
+      <text attributes={TextAttributes.BOLD} fg={theme.text}>
+        Connecting
+      </text>
+      <Spinner>Checking the login and loading its models…</Spinner>
+    </box>
+  )
 }

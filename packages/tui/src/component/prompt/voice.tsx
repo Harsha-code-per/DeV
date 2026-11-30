@@ -192,8 +192,9 @@ export function usePromptVoice(input: () => TextareaRenderable | undefined) {
       if (!provider) {
         toast.show({
           variant: "warning",
-          message: "Cloud voice needs Groq (free) or OpenAI connected. Run /connect first.",
-          duration: 6000,
+          message:
+            "Cloud voice is the most accurate. Get a free key at console.groq.com/keys, add it with /connect → Groq, then choose cloud voice again.",
+          duration: 10000,
         })
         return
       }
@@ -219,8 +220,9 @@ export function usePromptVoice(input: () => TextareaRenderable | undefined) {
     })
   }
 
-  function open() {
+  async function open() {
     const local = Voice.localSupported()
+    const cloud = await Voice.cloudProvider()
     dialog.replace(() => (
       <DialogSelect<"off" | Voice.Engine>
         title="Voice"
@@ -229,17 +231,19 @@ export function usePromptVoice(input: () => TextareaRenderable | undefined) {
         options={[
           {
             value: "local",
-            title: "On, on this computer (Recommended)",
+            title: cloud ? "On, on this computer" : "On, on this computer (Recommended)",
             description: local
-              ? "Free, private and offline. Downloads about 130 MB the first time."
+              ? "Free, private and offline (about 130 MB once). Good for plain sentences; it can get names and technical words wrong."
               : "Not available for this computer; use cloud.",
             disabled: !local,
             onSelect: () => void enable("local"),
           },
           {
             value: "cloud",
-            title: "On, cloud",
-            description: "Uses Groq (free tier) or OpenAI if connected. More languages; audio goes to that provider.",
+            title: cloud ? `On, cloud with ${cloud.name} (Recommended)` : "On, cloud",
+            description: cloud
+              ? "The most accurate, including names and technical words, and many languages. Audio goes to that provider."
+              : "The most accurate. Needs a Groq key (free at console.groq.com/keys) or OpenAI, added with /connect.",
             onSelect: () => void enable("cloud"),
           },
           { value: "off", title: "Off", onSelect: () => void enable("off") },
