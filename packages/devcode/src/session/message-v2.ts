@@ -418,7 +418,7 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
 
   return yield* Effect.promise(() =>
     convertToModelMessages(
-      result.filter((msg) => msg.parts.some((part) => part.type !== "step-start")),
+      boundImages(result.filter((msg) => msg.parts.some((part) => part.type !== "step-start"))),
       {
         //@ts-expect-error (convertToModelMessages expects a ToolSet but only actually needs tools[name]?.toModelOutput)
         tools,
@@ -426,6 +426,37 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
     ),
   )
 })
+
+// A session with many screenshots grew requests past what providers accept. Past 25 MiB of inline images the
+// oldest are replaced with a note, down to 15 MiB; the gap means the cut moves only now and then, so the
+// provider's prompt cache stays valid between cuts.
+const IMAGE_BYTES_TRIGGER = 25 * 1024 * 1024
+const IMAGE_BYTES_TARGET = 15 * 1024 * 1024
+export const IMAGE_REMOVED = "[An earlier image was removed here to keep the request within the provider's size limit.]"
+
+export function boundImages(messages: UIMessage[]) {
+  // A data URL's length is its size in bytes (base64 is ASCII); a link to a remote image costs nothing here.
+  const size = (part: UIMessage["parts"][number]) =>
+    part.type === "file" && part.mediaType.toLowerCase().startsWith("image/") && part.url.startsWith("data:")
+      ? part.url.length
+      : 0
+  const sizes = messages.flatMap((message) => message.parts.map(size).filter((bytes) => bytes > 0))
+  let cut = 0
+  let kept = 0
+  for (const bytes of sizes) {
+    kept += bytes
+    if (kept <= IMAGE_BYTES_TRIGGER) continue
+    while (kept > IMAGE_BYTES_TARGET) kept -= sizes[cut++]!
+  }
+  if (cut === 0) return messages
+  let index = 0
+  return messages.map((message) => ({
+    ...message,
+    parts: message.parts.map((part) =>
+      size(part) > 0 && index++ < cut ? { type: "text" as const, text: IMAGE_REMOVED } : part,
+    ),
+  }))
+}
 
 export function toModelMessages(
   input: WithParts[],
