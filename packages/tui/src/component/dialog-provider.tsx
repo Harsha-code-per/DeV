@@ -192,7 +192,6 @@ export function createDialogProviderOptions() {
                   auth: { type: "api", key: process.env[shellKey] ?? "" },
                 })
                 dialog.replace(() => <Connecting />)
-                await sdk.client.instance.dispose()
                 await sync.bootstrap()
                 return dialog.replace(() => <DialogModel providerID={providerID} />)
               }
@@ -332,7 +331,6 @@ function AutoMethod(props: AutoMethodProps) {
       return
     }
     dialog.replace(() => <Connecting />)
-    await sdk.client.instance.dispose()
     await sync.bootstrap()
     dialog.replace(() => <DialogModel providerID={props.providerID} />)
   })
@@ -384,7 +382,6 @@ function CodeMethod(props: CodeMethodProps) {
         })
         if (!error) {
           dialog.replace(() => <Connecting />)
-          await sdk.client.instance.dispose()
           await sync.bootstrap()
           dialog.replace(() => <DialogModel providerID={props.providerID} />)
           return
@@ -442,6 +439,19 @@ function ApiMethod(props: ApiMethodProps) {
       }
       onConfirm={async (value) => {
         if (!value) return
+        dialog.replace(() => <Connecting />)
+        const checked = await sdk.client.provider.key
+          .check({ providerID: props.providerID, key: value })
+          .then((result) => result.data)
+          .catch(() => undefined)
+        if (checked?.status === "rejected") {
+          toast.show({
+            variant: "error",
+            message: `The provider rejected that key${checked.message ? `: ${checked.message}` : ""}. Check it and paste it again.`,
+          })
+          dialog.replace(() => <ApiMethod {...props} />)
+          return
+        }
         await sdk.client.auth.set({
           providerID: props.providerID,
           auth: {
@@ -450,8 +460,6 @@ function ApiMethod(props: ApiMethodProps) {
             ...(props.metadata ? { metadata: props.metadata } : {}),
           },
         })
-        dialog.replace(() => <Connecting />)
-        await sdk.client.instance.dispose()
         await sync.bootstrap()
         if (props.providerID === "freellmapi" && !sync.data.provider_next.connected.includes("freellmapi")) {
           toast.show({
@@ -532,8 +540,7 @@ async function PromptsMethod(props: PromptsMethodProps) {
   return inputs
 }
 
-// Shown while DeV restarts with the new login and loads its models, which takes a few seconds; without it the
-// dialog looked stuck.
+// Shown while the provider checks the key and DeV loads its models; without it the dialog looked stuck.
 function Connecting() {
   const { theme } = useTheme()
   return (

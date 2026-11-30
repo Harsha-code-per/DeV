@@ -3,6 +3,7 @@ import { Config } from "@/config/config"
 import { ModelsDev } from "@dev-ai/core/models-dev"
 import { Provider } from "@/provider/provider"
 import { Auth } from "@/auth"
+import { ProviderKey } from "@/provider/key-check"
 
 import { mapValues } from "remeda"
 import { Effect, Schema } from "effect"
@@ -65,6 +66,16 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       return yield* svc.methods()
     })
 
+    const checkKey = Effect.fn("ProviderHttpApi.checkKey")(function* (ctx: {
+      params: { providerID: ProviderV2.ID }
+      payload: { key: string }
+    }) {
+      const all = yield* ModelsDev.Service.use((s) => s.get())
+      return yield* Effect.promise(() =>
+        ProviderKey.check({ providerID: ctx.params.providerID, key: ctx.payload.key, api: all[ctx.params.providerID]?.api }),
+      )
+    })
+
     const authorize = Effect.fn("ProviderHttpApi.authorize")(function* (ctx: {
       params: { providerID: ProviderV2.ID }
       payload: ProviderAuth.AuthorizeInput
@@ -110,6 +121,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
     return handlers
       .handle("list", list)
       .handle("auth", auth)
+      .handle("checkKey", checkKey)
       .handleRaw("authorize", authorizeRaw)
       .handle("callback", callback)
   }),

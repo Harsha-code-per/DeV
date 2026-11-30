@@ -2100,3 +2100,17 @@ it.instance(
   }),
 )
 
+
+const withAuth = testEffect(LayerNode.compile(LayerNode.group([Provider.node, Env.node, Plugin.node, Auth.node])))
+
+withAuth.instance("a key added or removed while running changes the providers without a restart", () =>
+  Effect.gen(function* () {
+    const auth = yield* Auth.Service
+    const groq = ProviderV2.ID.make("groq")
+    expect((yield* list)[groq]).toBeUndefined()
+    yield* auth.set("groq", { type: "api", key: "test-key" })
+    expect((yield* list)[groq]?.key).toBe("test-key")
+    yield* auth.remove("groq")
+    expect((yield* list)[groq]).toBeUndefined()
+  }),
+)

@@ -1253,6 +1253,7 @@ interface State {
   sdk: Map<string, BundledSDK>
   modelLoaders: Record<string, CustomModelLoader>
   varsLoaders: Record<string, CustomVarsLoader>
+  authVersion: number
 }
 
 export class Service extends Context.Service<Service, Interface>()("@dev-ai/Provider") {}
@@ -1440,6 +1441,7 @@ const layer = Layer.effect(
 
     const state = yield* InstanceState.make<State>(() =>
       Effect.gen(function* () {
+        const authVersion = yield* auth.version()
         const bridge = yield* EffectBridge.make()
         const cfg = yield* config.get()
         const modelsDev = yield* modelsDevSvc.get()
@@ -1784,11 +1786,20 @@ const layer = Layer.effect(
           sdk,
           modelLoaders,
           varsLoaders,
+          authVersion,
         }
       }),
     )
 
-    const list = Effect.fn("Provider.list")(() => InstanceState.use(state, (s) => s.providers))
+    // A key added or removed since the providers were loaded reloads them, so connecting needs no restart.
+    const current = Effect.gen(function* () {
+      const s = yield* InstanceState.get(state)
+      if (s.authVersion === (yield* auth.version())) return s
+      yield* InstanceState.invalidate(state)
+      return yield* InstanceState.get(state)
+    })
+
+    const list = Effect.fn("Provider.list")(() => Effect.map(current, (s) => s.providers))
 
     async function resolveSDK(model: Model, s: State, envs: Record<string, string | undefined>) {
       try {
@@ -1896,11 +1907,11 @@ const layer = Layer.effect(
     }
 
     const getProvider = Effect.fn("Provider.getProvider")((providerID: ProviderV2.ID) =>
-      InstanceState.use(state, (s) => s.providers[providerID]),
+      Effect.map(current, (s) => s.providers[providerID]),
     )
 
     const getModel = Effect.fn("Provider.getModel")(function* (providerID: ProviderV2.ID, modelID: ModelV2.ID) {
-      const s = yield* InstanceState.get(state)
+      const s = yield* current
       const provider = s.providers[providerID]
       if (!provider) {
         const catalogProvider = s.catalog[providerID]
@@ -1924,7 +1935,7 @@ const layer = Layer.effect(
     })
 
     const loadLanguage = Effect.fn("Provider.loadLanguage")(function* (model: Model) {
-      const s = yield* InstanceState.get(state)
+      const s = yield* current
       const envs = yield* env.all()
       const key = `${model.providerID}/${model.id}`
       if (s.models.has(key)) return s.models.get(key)!
@@ -1956,7 +1967,7 @@ const layer = Layer.effect(
 
     const getLanguage = Effect.fn("Provider.getLanguage")(function* (model: Model) {
       if (model.providerID !== AutoProvider.ID) return AutoProvider.fit(yield* loadLanguage(model), model)
-      const s = yield* InstanceState.get(state)
+      const s = yield* current
       // A candidate whose SDK fails to load is skipped, not fatal.
       const list = yield* Effect.forEach(AutoProvider.candidates(s.providers), (m) =>
         loadLanguage(m).pipe(
@@ -1968,7 +1979,7 @@ const layer = Layer.effect(
     })
 
     const closest = Effect.fn("Provider.closest")(function* (providerID: ProviderV2.ID, query: string[]) {
-      const s = yield* InstanceState.get(state)
+      const s = yield* current
       const provider = s.providers[providerID]
       if (!provider) return undefined
       for (const item of query) {
@@ -1989,7 +2000,7 @@ const layer = Layer.effect(
         )
       }
 
-      const s = yield* InstanceState.get(state)
+      const s = yield* current
       const provider = s.providers[providerID]
       if (!provider) return undefined
 
@@ -2048,7 +2059,7 @@ const layer = Layer.effect(
       const cfg = yield* config.get()
       if (cfg.model) return parseModel(cfg.model)
 
-      const s = yield* InstanceState.get(state)
+      const s = yield* current
       const recent = yield* fs.readJson(path.join(Global.Path.state, "model.json")).pipe(
         Effect.map((x): { providerID: ProviderV2.ID; modelID: ModelV2.ID }[] => {
           if (!isRecord(x) || !Array.isArray(x.recent)) return []

@@ -2,6 +2,11 @@
 
 DeV Code's notable changes. DeV started as a fork of OpenCode v1.19.4 (MIT); this file covers what DeV added or changed since then.
 
+## Unreleased
+
+- Connecting a key no longer restarts DeV. It used to reload every plugin, MCP server and skill; now only the model list refreshes, which takes about a second.
+- DeV asks the provider whether a key works before saving it, in `/connect` and `devcode providers login`. A mistyped key is refused with the provider's reason and you can paste it again, instead of failing on your first message. The check sends no prompt and uses no tokens.
+
 ## 1.0.29 (2026-11-30)
 
 - DeV works on its own by default. New installs start in Auto: DeV goes ahead without asking, and refuses or asks only for risky actions (deleting data, force pushes, secrets, writing outside the project). The mode you pick with Shift+Tab is now kept across restarts; it used to reset to Manual every time.

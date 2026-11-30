@@ -55,6 +55,25 @@ export const ProviderApi = HttpApi.make("provider")
             description: "Retrieve available authentication methods for all AI providers.",
           }),
         ),
+        HttpApiEndpoint.post("checkKey", `${root}/:providerID/key/check`, {
+          params: { providerID: ProviderV2.ID },
+          query: WorkspaceRoutingQuery,
+          payload: Schema.Struct({ key: Schema.String }),
+          success: described(
+            Schema.Struct({
+              status: Schema.Literals(["ok", "rejected", "unknown"]),
+              message: Schema.optional(Schema.String),
+            }),
+            "Whether the provider accepted the key",
+          ),
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "provider.key.check",
+            summary: "Check an API key",
+            description:
+              "Ask the provider whether an API key works, without saving it. `unknown` means the provider couldn't be asked.",
+          }),
+        ),
         HttpApiEndpoint.post("authorize", `${root}/:providerID/oauth/authorize`, {
           params: { providerID: ProviderV2.ID },
           query: WorkspaceRoutingQuery,

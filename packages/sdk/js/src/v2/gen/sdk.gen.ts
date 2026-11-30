@@ -171,6 +171,8 @@ import type {
   PromptInput,
   ProviderAuthErrors,
   ProviderAuthResponses,
+  ProviderKeyCheckErrors,
+  ProviderKeyCheckResponses,
   ProviderListErrors,
   ProviderListResponses,
   ProviderOauthAuthorizeErrors,
@@ -3681,6 +3683,47 @@ export class Permission extends HeyApiClient {
   }
 }
 
+export class Key extends HeyApiClient {
+  /**
+   * Check an API key
+   *
+   * Ask the provider whether an API key works, without saving it. `unknown` means the provider couldn't be asked.
+   */
+  public check<ThrowOnError extends boolean = false>(
+    parameters: {
+      providerID: string
+      directory?: string
+      workspace?: string
+      key?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "providerID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "key" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<ProviderKeyCheckResponses, ProviderKeyCheckErrors, ThrowOnError>({
+      url: "/provider/{providerID}/key/check",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+}
+
 export class Oauth extends HeyApiClient {
   /**
    * Start OAuth authorization
@@ -3834,6 +3877,11 @@ export class Provider extends HeyApiClient {
       ...options,
       ...params,
     })
+  }
+
+  private _key?: Key
+  get key(): Key {
+    return (this._key ??= new Key({ client: this.client }))
   }
 
   private _oauth?: Oauth

@@ -2049,6 +2049,7 @@ export type Config = {
       allowRead?: Array<string>
     }
   }
+  checks?: boolean
   schedules?: Array<{
     name: string
     /**
@@ -10592,6 +10593,41 @@ export type ProviderAuthResponses = {
 }
 
 export type ProviderAuthResponse = ProviderAuthResponses[keyof ProviderAuthResponses]
+
+export type ProviderKeyCheckData = {
+  body?: {
+    key: string
+  }
+  path: {
+    providerID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/provider/{providerID}/key/check"
+}
+
+export type ProviderKeyCheckErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type ProviderKeyCheckError = ProviderKeyCheckErrors[keyof ProviderKeyCheckErrors]
+
+export type ProviderKeyCheckResponses = {
+  /**
+   * Whether the provider accepted the key
+   */
+  200: {
+    status: "ok" | "rejected" | "unknown"
+    message?: string
+  }
+}
+
+export type ProviderKeyCheckResponse = ProviderKeyCheckResponses[keyof ProviderKeyCheckResponses]
 
 export type ProviderOauthAuthorizeData = {
   body?: {

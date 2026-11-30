@@ -45,6 +45,8 @@ export interface Interface {
   readonly all: () => Effect.Effect<Record<string, Info>, AuthError>
   readonly set: (key: string, info: Info) => Effect.Effect<void, AuthError>
   readonly remove: (key: string) => Effect.Effect<void, AuthError>
+  /** Goes up on every set and remove in this process, so caches built from keys know to rebuild. */
+  readonly version: () => Effect.Effect<number>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@dev-ai/Auth") {}
@@ -54,6 +56,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const fsys = yield* FSUtil.Service
     const decode = Schema.decodeUnknownOption(Info)
+    let version = 0
 
     const all = Effect.fn("Auth.all")(function* () {
       if (process.env.DEV_AUTH_CONTENT) {
@@ -78,6 +81,7 @@ const layer = Layer.effect(
       yield* fsys
         .writeJson(file, { ...data, [norm]: info }, 0o600)
         .pipe(Effect.mapError(fail("Failed to write auth data")))
+      version++
     })
 
     const remove = Effect.fn("Auth.remove")(function* (key: string) {
@@ -86,9 +90,10 @@ const layer = Layer.effect(
       delete data[key]
       delete data[norm]
       yield* fsys.writeJson(file, data, 0o600).pipe(Effect.mapError(fail("Failed to write auth data")))
+      version++
     })
 
-    return Service.of({ get, all, set, remove })
+    return Service.of({ get, all, set, remove, version: () => Effect.sync(() => version) })
   }),
 )
 

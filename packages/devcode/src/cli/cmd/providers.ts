@@ -1,5 +1,6 @@
 import type { Argv } from "yargs"
 import { Auth } from "../../auth"
+import { ProviderKey } from "../../provider/key-check"
 import { cmd } from "./cmd"
 import { CliError, effectCmd, fail } from "../effect-cmd"
 import { UI } from "../ui"
@@ -478,6 +479,12 @@ export const ProvidersLoginCommand = effectCmd({
       validate: (x) => (x && x.length > 0 ? undefined : "Required"),
     })
     const apiKey = yield* promptValue(key)
+    const checked = yield* Effect.promise(() =>
+      ProviderKey.check({ providerID: provider, key: apiKey, api: allProviders[provider]?.api }),
+    )
+    if (checked.status === "rejected")
+      return yield* fail(`The provider rejected that key${checked.message ? `: ${checked.message}` : ""}`)
+    if (checked.message) yield* Prompt.log.warn(checked.message)
     yield* Effect.orDie(authSvc.set(provider, { type: "api", key: apiKey }))
 
     yield* Prompt.outro("Done")
