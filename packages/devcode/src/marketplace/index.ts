@@ -126,8 +126,20 @@ export async function marketplace(name: string): Promise<Marketplace | undefined
   }
 }
 
+// One refresh per marketplace at a time: the command line refreshes an old list in the background while the
+// person's own `update` asks for the same, and two clones into one folder failed with "shallow.lock: File exists".
+const refreshing = new Map<string, ReturnType<typeof refresh>>()
+
 /** Fetches the latest version of a marketplace's list. */
-export async function updateMarketplace(name: string) {
+export function updateMarketplace(name: string) {
+  const running = refreshing.get(name)
+  if (running) return running
+  const next = refresh(name).finally(() => refreshing.delete(name))
+  refreshing.set(name, next)
+  return next
+}
+
+async function refresh(name: string) {
   const known = await readJson<Record<string, { source: string; installLocation: string; lastUpdated: string }>>(
     knownFile(),
     {},
@@ -135,8 +147,16 @@ export async function updateMarketplace(name: string) {
   const item = known[name]
   if (!item) throw new Error(`No marketplace named "${name}"`)
   if (item.installLocation.startsWith(path.join(root(), "marketplaces"))) {
-    const staging = `${item.installLocation}.updating-${process.pid}`
-    await fs.rm(staging, { recursive: true, force: true })
+    // A refresh cut off by DeV closing leaves its folder behind; clear those, but not one another DeV window is
+    // still filling.
+    const parent = path.dirname(item.installLocation)
+    const leftover = `${path.basename(item.installLocation)}.updating-`
+    for (const entry of await fs.readdir(parent).catch(() => [] as string[])) {
+      const folder = path.join(parent, entry)
+      const age = Date.now() - ((await fs.stat(folder).catch(() => undefined))?.mtimeMs ?? Date.now())
+      if (entry.startsWith(leftover) && age > 10 * 60_000) await fs.rm(folder, { recursive: true, force: true })
+    }
+    const staging = `${item.installLocation}.updating-${process.pid}-${Date.now()}`
     await fetchMarketplace(item.source, staging)
     await fs.rm(item.installLocation, { recursive: true, force: true })
     await fs.rename(staging, item.installLocation)
@@ -165,9 +185,9 @@ export async function removeMarketplace(name: string) {
 
 /**
  * Adds the marketplaces config names (DeV's own index by default, or a team's in .dev/dev.json) that this machine
- * hasn't fetched yet, and refreshes any older than a day in the background.
+ * hasn't fetched yet, and (with `refresh`) refreshes any older than a day in the background.
  */
-export async function ensure(configured: Record<string, { source: string }> | undefined, cwd: string) {
+export async function ensure(configured: Record<string, { source: string }> | undefined, cwd: string, refresh = true) {
   const known = await readJson<Record<string, { source: string; lastUpdated: string }>>(knownFile(), {})
   for (const item of Object.values(configured ?? {})) {
     // An empty source turns a declared marketplace off, e.g. "marketplaces": { "dev": { "source": "" } }.
@@ -178,7 +198,7 @@ export async function ensure(configured: Record<string, { source: string }> | un
       await addMarketplace(source, cwd).catch(() => undefined)
       continue
     }
-    if (Date.now() - Date.parse(existing[1].lastUpdated) > 86_400_000)
+    if (refresh && Date.now() - Date.parse(existing[1].lastUpdated) > 86_400_000)
       void updateMarketplace(existing[0]).catch(() => undefined)
   }
 }
@@ -191,12 +211,28 @@ export async function ensureFromFiles(project: string) {
     DevDefaults.marketplaces as Record<string, { source: string }>,
     ...layers.map((layer) => (layer as { marketplaces?: Record<string, { source: string }> }).marketplaces ?? {}),
   )
-  await ensure(configured, project)
+  // A command exits in a second, which would kill a background refresh halfway; `update` refreshes on request.
+  await ensure(configured, project, false)
 }
 
 /** Every plugin in every added marketplace. */
 export async function entries() {
   return (await marketplaces()).flatMap((item) => item.plugins)
+}
+
+/** Plugins whose name, description or tags hold every word, verified first, then by stars. */
+export async function search(query: string) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const rank = (entry: Awaited<ReturnType<typeof entries>>[number]) =>
+    Number(entry.metadata?.verified === true) * 1e12 + (typeof entry.metadata?.stars === "number" ? entry.metadata.stars : 0)
+  return (await entries())
+    .filter((entry) => {
+      const text = [entry.name, entry.description, entry.category, ...(entry.tags ?? []), ...(entry.keywords ?? [])]
+        .join(" ")
+        .toLowerCase()
+      return words.every((word) => text.includes(word))
+    })
+    .toSorted((a, b) => rank(b) - rank(a))
 }
 
 // ---------- plugins ----------

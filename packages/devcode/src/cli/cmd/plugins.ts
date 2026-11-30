@@ -52,16 +52,14 @@ export const PluginsCommand = cmd({
         UI.println("No marketplaces added yet. Add one with `devcode plugins marketplace add <owner/repo>`.")
         return
       }
-      const found = all.filter((entry) => {
-        const text = [entry.name, entry.description, entry.category, ...(entry.tags ?? []), ...(entry.keywords ?? [])]
-          .join(" ")
-          .toLowerCase()
-        return words.every((word) => text.includes(word))
-      })
-      for (const entry of found) {
-        UI.println(`${UI.Style.TEXT_NORMAL_BOLD}${entry.name}@${entry.marketplace}${UI.Style.TEXT_NORMAL}`)
+      const found = await Marketplace.search(words.join(" "))
+      for (const entry of found.slice(0, 20)) {
+        const stars = typeof entry.metadata?.stars === "number" ? `  ★ ${entry.metadata.stars.toLocaleString()}` : ""
+        const verified = entry.metadata?.verified === true ? "  verified" : ""
+        UI.println(`${UI.Style.TEXT_NORMAL_BOLD}${entry.name}@${entry.marketplace}${UI.Style.TEXT_NORMAL}${stars}${verified}`)
         if (entry.description) UI.println(`  ${entry.description}`)
       }
+      if (found.length > 20) UI.println(`…and ${found.length - 20} more. Add words to narrow it down.`)
       if (found.length === 0) UI.println(`No plugins match "${words.join(" ")}".`)
       return
     }
