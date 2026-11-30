@@ -1,5 +1,6 @@
 import type { Argv } from "yargs"
 import { spawn } from "child_process"
+import fs from "fs"
 import { Database } from "@dev-ai/core/database/database"
 import { Effect } from "effect"
 import { sql } from "drizzle-orm"
@@ -51,12 +52,29 @@ const PathCommand = effectCmd({
   }),
 })
 
+const CompactCommand = effectCmd({
+  command: "compact",
+  describe: "remove superseded history copies and shrink the database file",
+  instance: false,
+  handler: Effect.fn("Cli.db.compact")(function* () {
+    const file = Database.path()
+    const size = () => {
+      return ["", "-wal"].reduce((sum, suffix) => sum + (fs.existsSync(file + suffix) ? fs.statSync(file + suffix).size : 0), 0)
+    }
+    const before = size()
+    const { db } = yield* Database.Service
+    yield* Database.compact(db).pipe(Effect.orDie)
+    yield* db.run("PRAGMA wal_checkpoint(TRUNCATE)").pipe(Effect.orDie)
+    console.log(`${file}: ${(before / 1048576).toFixed(1)} MB → ${(size() / 1048576).toFixed(1)} MB`)
+  }),
+})
+
 export const DbCommand = effectCmd({
   command: "db",
   describe: "database tools",
   instance: false,
   builder: (yargs: Argv) => {
-    return yargs.command(QueryCommand).command(PathCommand).demandCommand()
+    return yargs.command(QueryCommand).command(PathCommand).command(CompactCommand).demandCommand()
   },
   handler: Effect.fn("Cli.db")(function* () {}),
 })

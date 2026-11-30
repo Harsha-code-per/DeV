@@ -391,6 +391,7 @@ database tools
 Commands:
   devcode db [query]     open an interactive sqlite3 shell or run a query                  [default]
   devcode db path        print the database path
+  devcode db compact     remove superseded history copies and shrink the database file
 
 Positionals:
   query  SQL query to execute                                                               [string]

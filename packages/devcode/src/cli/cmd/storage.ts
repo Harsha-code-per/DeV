@@ -8,7 +8,7 @@ export const StorageCommand = {
   describe: "show what DeV keeps on disk and how to free space",
   handler: () => {
     const rows: [string, string, string][] = [
-      ["Sessions", Global.Path.data, "your conversation history (the .db files); delete sessions with /sessions"],
+      ["Sessions", Global.Path.data, "your conversation history (the .db files); delete sessions with /sessions, shrink with devcode db compact"],
       ["Plugins", path.join(Global.Path.data, "plugins"), "plugins you installed; remove with /plugins"],
       ["Voice model", path.join(Global.Path.cache, "voice"), "only after /voice; safe to delete, downloads again when used"],
       ["Plugin and server downloads", path.join(Global.Path.cache, "packages"), "safe to delete, downloads again when used"],
