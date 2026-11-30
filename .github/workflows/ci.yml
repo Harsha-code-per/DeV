@@ -60,7 +60,11 @@ jobs:
       - run: git config --global user.name ci && git config --global user.email ci@example.com
       # The shell sandbox needs these; the runner image stopped shipping them, which skipped its tests' setup.
       - if: matrix.package == 'devcode'
-        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends ripgrep socat bubblewrap
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y --no-install-recommends ripgrep socat bubblewrap
+          # Ubuntu 24.04 and later block the unprivileged user namespaces bubblewrap needs, unless allowed.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --ro-bind / / --dev /dev true && echo "bubblewrap works"
       - run: bun run test
         working-directory: packages/${{ matrix.package }}
 
