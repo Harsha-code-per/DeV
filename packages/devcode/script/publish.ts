@@ -31,6 +31,8 @@ await Bun.write(
       repository: { type: "git", url: "git+https://github.com/Harsha-code-per/DeV.git" },
       type: "module",
       bin: { devcode: "./bin/devcode.mjs" },
+      // Downloads the program during install, so the first `devcode` starts at once; never fails the install.
+      scripts: { postinstall: "node bin/devcode.mjs --postinstall" },
       engines: { node: ">=18" },
     },
     null,

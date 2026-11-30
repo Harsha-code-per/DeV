@@ -137,3 +137,9 @@ jobs:
           $dir = Join-Path $HOME ".devcode\bin"
           $path = [Environment]::GetEnvironmentVariable("Path", "User")
           if (($path -split ';') -notcontains $dir) { throw "PATH has no $dir" }
+          $kind = (Get-Item "HKCU:\Environment").GetValueKind("Path")
+          if ($kind -ne "ExpandString") { throw "the user PATH became $kind; entries like %USERPROFILE% would stop expanding" }
+          # A fresh terminal gets only what Windows stored, not this window's PATH.
+          $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + $path
+          $version = (devcode --version).Trim()
+          if ($version -ne $env:TAG.TrimStart('v')) { throw "a new terminal got $version" }

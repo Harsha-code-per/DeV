@@ -48,6 +48,8 @@ try {
   Step "Checksum verified"
 
   Expand-Archive -Path "$tmp\$asset" -DestinationPath "$tmp\extract"
+  # Downloaded files carry a "came from the internet" mark that can make Windows block an unsigned program.
+  Get-ChildItem "$tmp\extract" -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
   # Files beside the binary (such as vendor\) first. A running devcode.exe can be renamed but not
   # overwritten, so move it aside before putting the new one in place.
@@ -65,11 +67,23 @@ try {
 
 $installed = & (Join-Path $dir "devcode.exe") --version 2>$null
 Step "Installed DeV Code $installed to $dir"
-$path = [Environment]::GetEnvironmentVariable("Path", "User")
-if (($path -split ';') -notcontains $dir) {
-  [Environment]::SetEnvironmentVariable("Path", "$dir;$path", "User")
+# Read and write the user PATH as Windows stores it (an expandable string), so entries such as
+# %USERPROFILE%\... keep working; SetEnvironmentVariable would save them as plain text.
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
+$path = [string]$key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+$entries = $path -split ';' | ForEach-Object { $_.TrimEnd('\') }
+if ($entries -notcontains $dir.TrimEnd('\')) {
+  $key.SetValue("Path", ($(if ($path) { "$dir;$path" } else { $dir })), [Microsoft.Win32.RegistryValueKind]::ExpandString)
   Step "Added to PATH"
 }
+$key.Close()
+# Tell Windows the environment changed, so programs started from now on (a new terminal from the Start menu,
+# File Explorer) see the new PATH without signing out.
+if (-not ("Win32.DevcodeEnv" -as [type])) {
+  Add-Type -Namespace Win32 -Name DevcodeEnv -MemberDefinition '[DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'
+}
+$result = [UIntPtr]::Zero
+[Win32.DevcodeEnv]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, "Environment", 2, 5000, [ref]$result) | Out-Null
 # This window too, so devcode works right away.
 if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$dir;$env:Path" }
 
@@ -77,4 +91,8 @@ Write-Host ""
 Write-Host "  $(Paint '1;38;2;242;165;22' 'DeV Code is ready.')"
 Write-Host ""
 Write-Host "  Start with:  $(Paint 1 'devcode')"
+Write-Host ""
+Write-Host "  It works in this window now, and in terminals you open from now on. If another terminal says"
+Write-Host "  devcode isn't found, close that terminal app completely (every Windows Terminal or VS Code"
+Write-Host "  window) and open it again: those apps keep the PATH they started with."
 Write-Host ""

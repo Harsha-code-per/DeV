@@ -65,11 +65,26 @@ describe.skipIf(!platform)("npm launcher", () => {
     const first = await run(home, "hello", "world")
     expect(first.stdout).toBe("ran with hello world\n")
     expect(first.exitCode).toBe(7)
-    expect(first.stderr).toContain("Downloading DeV Code 9.9.9")
+    expect(first.stderr).toContain("Setting up DeV Code 9.9.9")
 
     const second = await run(home, "again")
     expect(second.stdout).toBe("ran with again\n")
     expect(second.stderr).toBe("")
+  })
+
+  test("install time sets it up, so the first run starts at once, and a failed download never fails the install", async () => {
+    const home = path.join(root, "home-postinstall")
+    const setup = await run(home, "--postinstall")
+    expect(setup.exitCode).toBe(0)
+    const first = await run(home, "go")
+    expect(first.stdout).toBe("ran with go\n")
+    expect(first.stderr).toBe("")
+
+    const original = new Map(assets)
+    assets.clear()
+    const offline = await run(path.join(root, "home-offline"), "--postinstall")
+    for (const [name, body] of original) assets.set(name, body)
+    expect(offline.exitCode).toBe(0)
   })
 
   test("refuses a tampered download and installs nothing", async () => {
