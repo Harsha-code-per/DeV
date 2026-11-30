@@ -64,6 +64,8 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y --no-install-recommends ripgrep socat bubblewrap
           # Ubuntu 24.04 and later block the unprivileged user namespaces bubblewrap needs, unless allowed.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          # The sandbox's seccomp step nests a second user namespace, which a separate switch also blocks.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0 || true
           bwrap --ro-bind / / --dev /dev true && echo "bubblewrap works"
       - run: bun run test
         working-directory: packages/${{ matrix.package }}
