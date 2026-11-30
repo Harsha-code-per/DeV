@@ -7,10 +7,21 @@ import { Sandbox } from "../../src/sandbox"
 import { tmpdir } from "../fixture/fixture"
 
 // The real OS sandbox (bubblewrap). Tests disable it globally, so it is turned back on here.
-// What the sandbox itself needs on Linux; without them DeV runs commands unsandboxed, so there is nothing to test.
-const available =
-  process.platform === "darwin" ||
-  (process.platform === "linux" && ["bwrap", "rg", "socat"].every((tool) => Bun.which(tool)))
+// Only where the sandbox can really run commands: DeV's own start-up check decides, as it does for users. Where
+// it can't (missing tools, or a kernel that refuses nested user namespaces, as on GitHub's Ubuntu runners), DeV
+// runs commands unsandboxed and there is nothing to test.
+const available = await (async () => {
+  if (process.platform !== "darwin" && process.platform !== "linux") return false
+  if (process.platform === "linux" && !["bwrap", "rg", "socat"].every((tool) => Bun.which(tool))) return false
+  process.env["DEV_DISABLE_SANDBOX"] = "false"
+  const probe = await fs.mkdtemp(path.join(os.tmpdir(), "dev-sandbox-probe-"))
+  const wrapped = await Sandbox.wrap("true", [probe], "/bin/bash", { enabled: true }).finally(() => {
+    process.env["DEV_DISABLE_SANDBOX"] = "true"
+  })
+  await Sandbox.cleanup()
+  await fs.rm(probe, { recursive: true, force: true })
+  return wrapped !== undefined
+})()
 const outside = path.join(os.homedir(), `.dev-sandbox-test-${process.pid}`)
 
 afterAll(() => fs.rm(outside, { force: true }))
