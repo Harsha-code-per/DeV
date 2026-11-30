@@ -2,6 +2,22 @@
 
 DeV Code's notable changes. DeV started as a fork of OpenCode v1.19.4 (MIT); this file covers what DeV added or changed since then.
 
+## 1.0.29 (2026-11-30)
+
+- DeV works on its own by default. New installs start in Auto: DeV goes ahead without asking, and refuses or asks only for risky actions (deleting data, force pushes, secrets, writing outside the project). The mode you pick with Shift+Tab is now kept across restarts; it used to reset to Manual every time.
+- Plan mode researches without asking. It reads, searches and browses on its own and asks you only questions; it still changes nothing until you approve the plan.
+- Reading a web page or searching the web no longer asks for permission.
+- Tab no longer switches agents. Shift+Tab is the one key for modes.
+- Compaction is one quiet line in the conversation ("Earlier messages were summarized to make room"), which opens the summary when clicked. It used to show a divider and the whole summary, and could hide the answer before it.
+- Plugin marketplace: updating it no longer fails with "shallow.lock: File exists", and `devcode plugins search` lists verified plugins first, then the most starred, 20 at a time. The marketplace's daily list build no longer fails on GitHub's search limit.
+- Windows install: the installer writes your PATH the way Windows stores it, tells Windows it changed, so new terminals find `devcode`, and says what to do if an already-open terminal app doesn't.
+- npm install: `npm install -g @devcodeagent/cli` now sets DeV Code up during the install, with a progress bar when you run it the first time, and unpacks correctly on Windows.
+- Connecting a key or signing in shows "Connecting…" while DeV loads the provider's models, instead of looking stuck.
+- A smaller session database. Every streamed update used to be stored again in full; once a day DeV now keeps only the newest copy, and `devcode db compact` does it now and shrinks the file (one 331 MB database became 204 MB).
+- Voice: the menu says local voice can get names and technical words wrong, recommends cloud voice when Groq or OpenAI is connected, and says where to get a free Groq key for it.
+- Long sessions with many screenshots no longer send requests too large for the provider: past 25 MiB of images, the oldest are replaced with a note.
+- If the optional sandbox starts but can't run commands (as on some Ubuntu 24.04 machines), DeV runs them normally and says why, instead of every command failing.
+
 ## 1.0.28 (2026-11-12)
 
 DeV Code is now in public beta: it works today, it is still being proven, and bug reports are welcome (`/bug`).
