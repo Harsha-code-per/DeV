@@ -108,9 +108,20 @@ export async function wrap(command: string, writable: string[], shell?: string, 
   if (!on(settings)) return undefined
   const { SandboxManager } = await import("@anthropic-ai/sandbox-runtime")
   ready ??= SandboxManager.initialize(config(writable, settings)).then(
-    () => {
+    async () => {
       exitOnStop()
-      return true
+      // Started is not the same as working: on Ubuntu 24.04 and later the kernel can refuse the nested user
+      // namespace the sandbox needs, and then every command would fail. One empty command finds out.
+      const probe = Bun.spawn(["/bin/sh", "-c", await SandboxManager.wrapWithSandbox("true", "/bin/sh", config(writable, settings))], {
+        stdout: "ignore",
+        stderr: "pipe",
+      })
+      const code = await probe.exited
+      await cleanup()
+      if (code === 0) return true
+      const reason = (await new Response(probe.stderr).text()).trim().split("\n").at(-1)
+      console.error(`DeV sandbox can't run commands here, so they run unsandboxed: ${reason}`)
+      return false
     },
     (error: unknown) => {
       console.error(`DeV sandbox unavailable, shell commands run unsandboxed: ${String(error)}`)
