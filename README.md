@@ -65,6 +65,8 @@ irm https://trydev.work/install.ps1 | iex
 npm i -g @devcodeagent/cli
 ```
 
+With npm, pnpm and bun, the first `devcode` downloads DeV Code itself (about 50 MB, once, with a progress bar), because package managers no longer run install scripts by default. With npm you can do that during the install instead: `npm i -g @devcodeagent/cli --allow-scripts=@devcodeagent/cli`.
+
 **pnpm**
 
 ```sh
