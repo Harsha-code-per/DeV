@@ -31,7 +31,6 @@ const STATUS_AFTER_MS = 2_000
 // ponytail: static list, swap for a live free-tier catalog (e.g. freellmapi's) if it drifts.
 const FREE_TIER = new Set([
   "groq",
-  "cerebras",
   "google",
   "mistral",
   "nvidia",

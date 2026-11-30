@@ -6,6 +6,7 @@ DeV Code's notable changes. DeV started as a fork of OpenCode v1.19.4 (MIT); thi
 
 - Connecting a key no longer restarts DeV. It used to reload every plugin, MCP server and skill; now only the model list refreshes, which takes about a second.
 - DeV asks the provider whether a key works before saving it, in `/connect` and `devcode providers login`. A mistyped key is refused with the provider's reason and you can paste it again, instead of failing on your first message. The check sends no prompt and uses no tokens.
+- Cerebras is no longer listed as free, and DeV Auto (free) no longer uses it: Cerebras ended its free tier, and new accounts now get a one-time $5 credit that needs a card.
 
 ## 1.0.29 (2026-11-30)
 

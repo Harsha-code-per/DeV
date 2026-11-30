@@ -23,7 +23,6 @@ const FREE_TIER = [
   "nvidia",
   "google",
   "openrouter",
-  "cerebras",
   "groq",
   "mistral",
   "cohere",

@@ -55,21 +55,21 @@ const fullRequest = (): any => ({
 describe("AutoProvider", () => {
   test("falls through to the next candidate on 429 and cools the failed one", async () => {
     const groq = model("groq", "a")
-    const cerebras = model("cerebras", "b")
+    const mistral = model("mistral", "b")
     const calls: string[] = []
     const lm = AutoProvider.language([
       { model: groq, language: fake(async () => (calls.push("groq"), Promise.reject(rateLimited))) },
-      { model: cerebras, language: fake(async () => (calls.push("cerebras"), { content: [] })) },
+      { model: mistral, language: fake(async () => (calls.push("mistral"), { content: [] })) },
     ])
     expect(await lm.doGenerate({ prompt: [] } as never)).toEqual({ content: [] } as never)
-    expect(calls).toEqual(["groq", "cerebras"])
+    expect(calls).toEqual(["groq", "mistral"])
 
-    // groq is cooling down, so the next request ranks cerebras first
+    // groq is cooling down, so the next request ranks mistral first
     const providers = {
       groq: { id: "groq", models: { a: groq } },
-      cerebras: { id: "cerebras", models: { b: cerebras } },
+      mistral: { id: "mistral", models: { b: mistral } },
     } as unknown as Record<string, Provider.Info>
-    expect(AutoProvider.candidates(providers).map((m) => String(m.providerID))).toEqual(["cerebras", "groq"])
+    expect(AutoProvider.candidates(providers).map((m) => String(m.providerID))).toEqual(["mistral", "groq"])
   })
 
   test("only models confirmed free are candidates, not ones with a missing price", () => {
@@ -92,7 +92,7 @@ describe("AutoProvider", () => {
     const lm = AutoProvider.language(
       [
         { model: model("groq", "hang"), language: hanging },
-        { model: model("cerebras", "ok"), language: ok },
+        { model: model("mistral", "ok"), language: ok },
       ],
       { firstResponseMs: 50 },
     )
@@ -107,7 +107,7 @@ describe("AutoProvider", () => {
       const seen: (number | undefined)[] = []
       const lm = AutoProvider.language([
         {
-          model: { ...model("cerebras", `out-${output}`), limit: { context: 100_000, output } } as Provider.Model,
+          model: { ...model("mistral", `out-${output}`), limit: { context: 100_000, output } } as Provider.Model,
           language: {
             doGenerate: async (options: { maxOutputTokens?: number }) => (seen.push(options.maxOutputTokens), {}),
           } as unknown as LanguageModelV3,
@@ -226,11 +226,11 @@ describe("AutoProvider routing", () => {
   })
 
   test("a spent quota stays cooled down across runs", () => {
-    const spent = model("cerebras", "spent")
-    const fresh = model("cerebras", "fresh")
+    const spent = model("mistral", "spent")
+    const fresh = model("mistral", "fresh")
     const now = Date.now()
     AutoProvider.cool(spent, quota, now)
-    const providers = { cerebras: { id: "cerebras", models: { spent, fresh } } } as unknown as Record<
+    const providers = { mistral: { id: "mistral", models: { spent, fresh } } } as unknown as Record<
       string,
       Provider.Info
     >
