@@ -284,12 +284,16 @@ export function Session() {
       toggle: () => setOpened(root, !opened[root]),
       receipt: () =>
         receipt(messages().find((m) => m.id === root)?.time.created ?? 0, turnAssistants(root), turnParts(root)),
+      // A compaction's summary joins the turn before it but isn't its answer: it's folded into one line.
       model: () => {
-        const last = turnAssistants(root).at(-1)
+        const last = turnAssistants(root).findLast((message) => !message.summary)
         return last ? Model.answered(providers(), last) : ""
       },
       answer: () =>
-        turnParts(root).findLast((part) => part.type === "text" && !part.synthetic && part.text.trim() !== "")?.id,
+        turnMessages(root)
+          .filter((message) => message.role !== "assistant" || !message.summary)
+          .flatMap((message) => partsOf(message.id))
+          .findLast((part) => part.type === "text" && !part.synthetic && part.text.trim() !== "")?.id,
       phases: () => phaseStarts(turnParts(root)),
     }
   }
@@ -1484,7 +1488,6 @@ function UserMessage(props: {
   const queuedFg = createMemo(() => selectedForeground(theme, color()))
   const metadataVisible = createMemo(() => queued() || ctx.showTimestamps())
 
-  const compaction = createMemo(() => props.parts.find((x) => x.type === "compaction"))
   const turn = createMemo(() => ctx.turn(props.message.id))
   const finished = createMemo(() => !turn().live && !queued() && turn().model() !== "")
 
@@ -1584,15 +1587,6 @@ function UserMessage(props: {
           onToggle={() => turn().toggle()}
         />
       </Show>
-      <Show when={compaction()}>
-        <box
-          marginTop={1}
-          border={["top"]}
-          title=" Compaction "
-          titleAlignment="center"
-          borderColor={theme.borderActive}
-        />
-      </Show>
     </>
   )
 }
@@ -1614,8 +1608,23 @@ function AssistantMessage(props: { message: AssistantMessage; parts: Part[]; las
 
   const childShortcut = useCommandShortcut("session.child.first")
   const backgroundShortcut = useCommandShortcut("session.background")
+  // A compaction's summary is written for the model, so the conversation shows one quiet line for it;
+  // clicking the line opens the summary.
+  const [summaryOpen, setSummaryOpen] = createSignal(false)
 
   return (
+    <Show
+      when={!props.message.summary || summaryOpen()}
+      fallback={
+        <box flexShrink={0} marginTop={1} paddingLeft={3} onMouseUp={() => setSummaryOpen(true)}>
+          <text fg={theme.textMuted} wrapMode="word">
+            {props.message.time.completed
+              ? "◇ Earlier messages were summarized to make room. Click to read the summary."
+              : "◇ Summarizing earlier messages to make room…"}
+          </text>
+        </box>
+      }
+    >
     <box
       flexShrink={0}
       marginLeft={turn().live ? 1 : 0}
@@ -1685,6 +1694,7 @@ function AssistantMessage(props: { message: AssistantMessage; parts: Part[]; las
         <PhasesAhead after={lastPhase()} />
       </Show>
     </box>
+    </Show>
   )
 }
 
