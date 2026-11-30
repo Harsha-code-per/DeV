@@ -58,6 +58,9 @@ jobs:
       - uses: ./.github/actions/setup-bun
       # Tests make throwaway git repositories and commit to them.
       - run: git config --global user.name ci && git config --global user.email ci@example.com
+      # The shell sandbox needs these; the runner image stopped shipping them, which skipped its tests' setup.
+      - if: matrix.package == 'devcode'
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends ripgrep socat bubblewrap
       - run: bun run test
         working-directory: packages/${{ matrix.package }}
 

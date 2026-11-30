@@ -7,7 +7,10 @@ import { Sandbox } from "../../src/sandbox"
 import { tmpdir } from "../fixture/fixture"
 
 // The real OS sandbox (bubblewrap). Tests disable it globally, so it is turned back on here.
-const available = process.platform === "darwin" || (process.platform === "linux" && Boolean(Bun.which("bwrap")))
+// What the sandbox itself needs on Linux; without them DeV runs commands unsandboxed, so there is nothing to test.
+const available =
+  process.platform === "darwin" ||
+  (process.platform === "linux" && ["bwrap", "rg", "socat"].every((tool) => Bun.which(tool)))
 const outside = path.join(os.homedir(), `.dev-sandbox-test-${process.pid}`)
 
 afterAll(() => fs.rm(outside, { force: true }))
