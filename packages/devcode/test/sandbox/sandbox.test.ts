@@ -28,7 +28,11 @@ async function sh(command: string, root: string, env?: Record<string, string>) {
     stderr: "pipe",
     env: { ...process.env, ...env },
   })
-  const result = { code: await proc.exited, out: await new Response(proc.stdout).text() }
+  const result = {
+    code: await proc.exited,
+    out: await new Response(proc.stdout).text(),
+    err: await new Response(proc.stderr).text(),
+  }
   await Sandbox.cleanup()
   return result
 }
@@ -36,7 +40,8 @@ async function sh(command: string, root: string, env?: Record<string, string>) {
 describe.skipIf(!available)("shell sandbox", () => {
   test("writes inside the project, not outside it or to .env", async () => {
     await using dir = await tmpdir()
-    expect((await sh("echo ok > inside.txt && cat inside.txt", dir.path)).out.trim()).toBe("ok")
+    const inside = await sh("echo ok > inside.txt && cat inside.txt", dir.path)
+    expect(inside.out.trim(), `exit ${inside.code}: ${inside.err}`).toBe("ok")
     expect((await sh(`echo bad > ${outside}`, dir.path)).code).not.toBe(0)
     expect(await Bun.file(outside).exists()).toBe(false)
     expect((await sh("echo secret > .env", dir.path)).code).not.toBe(0)
