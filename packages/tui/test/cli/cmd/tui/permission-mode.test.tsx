@@ -2,32 +2,51 @@
 import { describe, expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
 import { onMount } from "solid-js"
+import { mkdir } from "node:fs/promises"
+import path from "node:path"
 import { ArgsProvider } from "../../../../src/context/args"
+import { KVProvider, useKV } from "../../../../src/context/kv"
 import { PermissionProvider, usePermission } from "../../../../src/context/permission"
+import { tmpdir } from "../../../fixture/fixture"
+import { TestTuiContexts } from "../../../fixture/tui-environment"
 
-async function mount(auto?: boolean, goal?: boolean) {
+/** `saved` is what an earlier run stored in kv.json. */
+async function mount(auto?: boolean, goal?: boolean, saved: Record<string, unknown> = {}) {
+  const root = await tmpdir()
+  const state = path.join(root.path, "state")
+  await mkdir(state, { recursive: true })
+  await Bun.write(path.join(state, "kv.json"), JSON.stringify(saved))
   let permission!: ReturnType<typeof usePermission>
+  let kv!: ReturnType<typeof useKV>
   let done!: () => void
   const ready = new Promise<void>((resolve) => {
     done = resolve
   })
   function Probe() {
     const ctx = usePermission()
+    const store = useKV()
     onMount(() => {
       permission = ctx
+      kv = store
       done()
     })
     return <box />
   }
   const app = await testRender(() => (
-    <ArgsProvider auto={auto} goal={goal}>
-      <PermissionProvider>
-        <Probe />
-      </PermissionProvider>
-    </ArgsProvider>
+    <TestTuiContexts directory={root.path} paths={{ home: root.path, state, worktree: root.path }}>
+      <KVProvider>
+        <ArgsProvider auto={auto} goal={goal}>
+          <PermissionProvider>
+            <Probe />
+          </PermissionProvider>
+        </ArgsProvider>
+      </KVProvider>
+    </TestTuiContexts>
   ))
   await ready
-  return { app, permission }
+  // The saved mode arrives once kv.json has been read.
+  for (let i = 0; i < 100 && !kv.ready; i++) await Bun.sleep(5)
+  return { app, permission, kv }
 }
 
 const ask = (permission: string, command?: string) => ({
@@ -39,11 +58,33 @@ const ask = (permission: string, command?: string) => ({
 })
 
 describe("permission modes", () => {
-  test("default mode asks for everything", async () => {
+  test("a new install starts in auto, and manual asks for everything", async () => {
     const { app, permission } = await mount()
-    expect(permission.mode).toBe("normal")
+    expect(permission.mode).toBe("auto")
+    permission.set("normal")
     expect(permission.decide(ask("edit"))).toBeUndefined()
     expect(permission.decide(ask("bash", "ls"))).toBeUndefined()
+    app.renderer.destroy()
+  })
+
+  test("the mode you chose is kept for the next start, and a launch flag still wins", async () => {
+    const first = await mount()
+    first.permission.set("edits")
+    expect(first.kv.get("permission_mode")).toBe("edits")
+    first.app.renderer.destroy()
+    const next = await mount(undefined, undefined, { permission_mode: "normal" })
+    expect(next.permission.mode).toBe("normal")
+    next.app.renderer.destroy()
+    const flagged = await mount(true, undefined, { permission_mode: "normal" })
+    expect(flagged.permission.mode).toBe("auto")
+    flagged.app.renderer.destroy()
+  })
+
+  test("plan's own mode isn't kept, so the next start isn't stuck in it", async () => {
+    const { app, permission, kv } = await mount(undefined, undefined, { permission_mode: "normal" })
+    permission.set("auto", false)
+    expect(permission.mode).toBe("auto")
+    expect(kv.get("permission_mode")).toBe("normal")
     app.renderer.destroy()
   })
 

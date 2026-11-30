@@ -30,7 +30,8 @@
       "*--output*": "ask",
       "*--pre*": "ask"
     },
-    "webfetch": "ask",
+    "webfetch": "allow",
+    "websearch": "allow",
     "external_agent": "ask"
   },
   "plugin": [

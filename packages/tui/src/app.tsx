@@ -153,7 +153,7 @@ const appBindingCommands = [
 const MODE_NOTE = {
   normal: "Manual mode: DeV asks before edits and risky commands.",
   edits: "Accept edits: file edits go ahead; other actions still ask.",
-  plan: "Plan mode: DeV researches read-only and proposes a plan before changing anything.",
+  plan: "Plan mode: DeV researches on its own, asks you only questions, and proposes a plan before changing anything.",
   auto: "Auto mode: DeV never asks. Risky actions (deleting folders, force pushes, secrets) are refused and it finds another way.",
   goal: "Goal mode: tell DeV what should be true when it's done. It works without asking until a reviewer confirms it.",
 }
@@ -1451,7 +1451,9 @@ function App(props: { onSnapshot?: () => Promise<string[]>; pluginHost: TuiPlugi
           const next = order[(order.indexOf(current) + 1) % order.length]
           if (next === "plan") {
             local.permission.setPlanFrom(local.agent.current()?.name)
-            local.permission.set("normal")
+            // Plan researches without asking: the plan agent's own rules already stop it changing files, so only
+            // risky actions are refused or asked about, as in auto.
+            local.permission.set("auto", false)
             local.agent.set("plan")
           }
           if (next !== "plan") {

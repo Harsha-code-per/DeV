@@ -1,5 +1,7 @@
+import { createEffect } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useArgs } from "./args"
+import { useKV } from "./kv"
 import { createSimpleContext } from "./helper"
 import type { PermissionRequest } from "@dev-ai/sdk/v2"
 import { requestRisk } from "@dev-ai/core/command-risk"
@@ -27,9 +29,21 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
   name: "Permission",
   init: () => {
     const args = useArgs()
+    const kv = useKV()
+    // The mode you last chose is kept across restarts. New installs start in auto: DeV works on its own and
+    // only risky actions are refused or asked about. Goal is for one task, so it isn't kept.
+    const flag: PermissionMode | undefined = args.goal ? "goal" : args.auto ? "auto" : args.acceptEdits ? "edits" : undefined
     const [store, setStore] = createStore<{ mode: PermissionMode; planFrom?: string; refused: Refusal[] }>({
-      mode: args.goal ? "goal" : args.auto ? "auto" : args.acceptEdits ? "edits" : "normal",
+      mode: flag ?? "auto",
       refused: [],
+    })
+    // The saved mode is read from disk after start-up, so it is applied once it arrives, unless a launch flag
+    // chose the mode or the person already changed it.
+    let changed = false
+    createEffect(() => {
+      if (!kv.ready || flag || changed) return
+      const saved = kv.get("permission_mode") as PermissionMode | undefined
+      if (saved && ["normal", "edits", "auto"].includes(saved)) setStore("mode", saved)
     })
     // Refusals per session: in a row (an approval resets it) and in total (reset when it triggers).
     const blocked = new Map<string, { row: number; total: number }>()
@@ -41,8 +55,11 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       get planFrom() {
         return store.planFrom
       },
-      set(mode: PermissionMode) {
+      /** `remember: false` for a mode that only lasts while in plan. */
+      set(mode: PermissionMode, remember = true) {
+        changed = true
         setStore("mode", mode)
+        if (remember && mode !== "goal") kv.set("permission_mode", mode)
       },
       setPlanFrom(agent: string | undefined) {
         setStore("planFrom", agent)

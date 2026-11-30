@@ -2072,9 +2072,11 @@ export function Prompt(props: PromptProps) {
                       <text fg={theme.text}>
                         # <span style={{ fg: theme.textMuted }}>remember</span>
                       </text>
-                      <text fg={theme.text}>
-                        {agentShortcut()} <span style={{ fg: theme.textMuted }}>agents</span>
-                      </text>
+                      <Show when={agentShortcut()}>
+                        <text fg={theme.text}>
+                          {agentShortcut()} <span style={{ fg: theme.textMuted }}>agents</span>
+                        </text>
+                      </Show>
                     </Match>
                   </Switch>
                   <text fg={theme.text}>

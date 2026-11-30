@@ -7,9 +7,9 @@ const rules = Permission.fromConfig(DevDefaults.permission as Parameters<typeof 
 const bash = (command: string) => Permission.evaluate("bash", command, rules).action
 
 describe("DeV default permissions", () => {
-  test("file edits and web fetches ask", () => {
+  test("file edits ask, and reading a web page doesn't", () => {
     expect(Permission.evaluate("edit", "src/app.ts", rules).action).toBe("ask")
-    expect(Permission.evaluate("webfetch", "https://example.com", rules).action).toBe("ask")
+    expect(Permission.evaluate("webfetch", "https://example.com", rules).action).toBe("allow")
   })
 
   test("read-only shell commands run without asking", () => {
