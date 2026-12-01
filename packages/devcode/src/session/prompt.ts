@@ -99,6 +99,9 @@ function formatMcpResourceBytes(value: number) {
   return `${Math.ceil(value / (1024 * 1024))} MB`
 }
 
+const QUEUED_NOTE =
+  "<system-reminder>The person sent this message while you were still working on their earlier request. Do what it asks, then carry on with the earlier work unless it tells you to stop or change it. When everything is done, report on all of it together.</system-reminder>"
+
 function isOrphanedInterruptedTool(part: SessionV1.ToolPart) {
   // cleanup() marks abandoned tool_use blocks this way after retries/aborts.
   // They are not pending work and must not trigger an assistant-prefill request.
@@ -1115,6 +1118,7 @@ const layer = Layer.effect(
         const ctx = yield* InstanceState.context
         let structured: unknown
         let step = 0
+        let firstUser: string | undefined
         const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
 
         while (true) {
@@ -1209,6 +1213,28 @@ const layer = Layer.effect(
             })
             continue
           }
+
+          // A message sent while this run was working is added to the work, not a switch to a new task: without
+          // this note, models answered it, stopped, and dropped the earlier work. The note is saved on the message
+          // once, so earlier messages never change and the provider's prompt cache stays valid.
+          firstUser ??= lastUser.id
+          if (step > 0)
+            for (const msg of msgs) {
+              if (msg.info.role !== "user" || msg.info.id <= firstUser) continue
+              if (!msg.parts.some((part) => part.type === "text" && !part.synthetic && part.text.trim())) continue
+              if (msg.parts.some((part) => part.type === "text" && part.synthetic && part.text === QUEUED_NOTE)) continue
+              msg.parts.push(
+                yield* sessions.updatePart({
+                  id: PartID.ascending(),
+                  messageID: msg.info.id,
+                  sessionID,
+                  type: "text",
+                  synthetic: true,
+                  text: QUEUED_NOTE,
+                  time: { start: Date.now(), end: Date.now() },
+                }),
+              )
+            }
 
           step++
           if (step === 1)

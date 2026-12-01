@@ -21,11 +21,36 @@ describe("turns", () => {
     const messages = ["u1", "a1", "nudge", "a2", "u2", "a3"].map((id) => ({
       id,
       role: id.startsWith("a") ? "assistant" : "user",
+      time: { created: 0, completed: 1 },
+      finish: "stop",
     }))
     const map = roots(messages as never, (id) => (parts[id] ?? []) as never)
     expect(map.get("a2")).toBe("u1")
     expect(map.get("a3")).toBe("u2")
     expect(isPrompt(parts.nudge as never)).toBe(false)
+  })
+
+  test("a prompt sent while the turn was working joins it; one sent after it ended starts a new turn", () => {
+    const parts: Record<string, unknown[]> = {
+      u1: [{ type: "text", text: "read every file" }],
+      u2: [{ type: "text", text: "also add a line" }],
+      u3: [{ type: "text", text: "new question" }],
+      u4: [{ type: "text", text: "after stopping" }],
+    }
+    const messages = [
+      { id: "u1", role: "user" },
+      { id: "a1", role: "assistant", time: { completed: 1 }, finish: "tool-calls" },
+      { id: "u2", role: "user" },
+      { id: "a2", role: "assistant", time: { completed: 2 }, finish: "stop" },
+      { id: "u3", role: "user" },
+      { id: "a3", role: "assistant", time: { completed: 3 }, finish: "tool-calls", error: { name: "MessageAbortedError" } },
+      { id: "u4", role: "user" },
+    ]
+    const map = roots(messages as never, (id) => (parts[id] ?? []) as never)
+    expect(map.get("u2")).toBe("u1")
+    expect(map.get("a2")).toBe("u1")
+    expect(map.get("u3")).toBe("u3")
+    expect(map.get("u4")).toBe("u4")
   })
 })
 

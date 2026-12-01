@@ -1,7 +1,8 @@
 import type { AssistantMessage, Message, Part, ToolPart } from "@dev-ai/sdk/v2"
 
 // A turn is one thing you asked for: a prompt plus every reply until your next prompt. Follow-ups DeV
-// adds itself (goal checks, nudges) are synthetic, so they stay in the same turn.
+// adds itself (goal checks, nudges) are synthetic, so they stay in the same turn. A prompt sent while the
+// turn was still working joins it: DeV adds it to the work, so the turn isn't done until both are.
 
 export type Phase = "plan" | "do" | "verify"
 
@@ -18,12 +19,23 @@ export function isPrompt(parts: Part[]) {
 /** Maps each message to the prompt that started its turn. */
 export function roots(messages: Message[], partsOf: (id: string) => Part[]) {
   const map = new Map<string, string>()
-  const state = { root: "" }
+  const state: { root: string; previous?: Message } = { root: "" }
   for (const message of messages) {
-    if (message.role === "user" && (isPrompt(partsOf(message.id)) || !state.root)) state.root = message.id
+    if (
+      message.role === "user" &&
+      (!state.root || (isPrompt(partsOf(message.id)) && !working(state.previous)))
+    )
+      state.root = message.id
     map.set(message.id, state.root)
+    state.previous = message
   }
   return map
+}
+
+// An assistant message that was still running, or that ended by calling tools, means the turn was working.
+function working(message: Message | undefined) {
+  if (message?.role !== "assistant" || message.error) return false
+  return !message.time.completed || message.finish === "tool-calls"
 }
 
 export function phase(part: Pick<ToolPart, "tool" | "state">): Phase {

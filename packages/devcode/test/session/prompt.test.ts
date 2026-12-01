@@ -1496,7 +1496,12 @@ it.instance("prompt submitted during an active run is included in the next LLM i
     expect(inputs).toHaveLength(2)
     const messages = inputs.at(-1)?.messages
     if (!Array.isArray(messages)) throw new Error("expected LLM messages")
-    expect(messages.at(-1)).toEqual({ role: "user", content: "second" })
+    // The message sent mid-run reaches the model as added work, with a note saved on it once.
+    const queued = JSON.stringify(messages.at(-1))
+    expect(queued).toContain("second")
+    expect(queued).toContain("carry on with the earlier work")
+    const saved = msgs.find((msg) => msg.info.id === id)
+    expect(saved?.parts.filter((part) => part.type === "text" && part.synthetic)).toHaveLength(1)
   }),
 )
 

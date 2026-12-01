@@ -76,7 +76,7 @@ import { createStore } from "solid-js/store"
 import { formatTranscript } from "../../util/transcript"
 import { sessionEpilogue } from "../../util/presentation"
 import { NowBar, PhaseNode, PhasesAhead, ReceiptLine, receiptIcon } from "./receipt"
-import { nowText, phaseStarts, receipt, roots, type Phase, type Receipt } from "./turn"
+import { isPrompt, nowText, phaseStarts, receipt, roots, type Phase, type Receipt } from "./turn"
 import { setPreLayoutSiblingMargin } from "../../util/layout"
 import { useTuiConfig } from "../../config"
 import { useClipboard } from "../../context/clipboard"
@@ -158,6 +158,8 @@ type TurnView = {
   model: () => string
   answer: () => string | undefined
   phases: () => Map<string, Phase>
+  /** The turn's newest prompt: one sent while the turn was working joins it, and the receipt goes after it. */
+  lastPrompt: () => string | undefined
 }
 
 function use() {
@@ -295,6 +297,8 @@ export function Session() {
           .flatMap((message) => partsOf(message.id))
           .findLast((part) => part.type === "text" && !part.synthetic && part.text.trim() !== "")?.id,
       phases: () => phaseStarts(turnParts(root)),
+      lastPrompt: () =>
+        turnMessages(root).findLast((message) => message.role === "user" && isPrompt(partsOf(message.id)))?.id,
     }
   }
   // The running step, or the routing message while a model is being reached.
@@ -1490,6 +1494,8 @@ function UserMessage(props: {
 
   const turn = createMemo(() => ctx.turn(props.message.id))
   const finished = createMemo(() => !turn().live && !queued() && turn().model() !== "")
+  // Sent while the turn was working, so it was added to that work rather than starting its own.
+  const joined = createMemo(() => turn().root !== props.message.id)
 
   return (
     <>
@@ -1511,7 +1517,7 @@ function UserMessage(props: {
         >
           {/* DeV: a finished task leads with how it ended; the live one opens the spine. */}
           <box flexShrink={0} paddingTop={1} paddingLeft={1}>
-            <Show when={finished()} fallback={<text fg={color()}>◆</text>}>
+            <Show when={finished() && !joined()} fallback={<text fg={color()}>{joined() ? "+" : "◆"}</text>}>
               <text
                 fg={
                   turn().receipt().ended === "done"
@@ -1579,7 +1585,7 @@ function UserMessage(props: {
           </box>
         </box>
       </Show>
-      <Show when={text() && finished()}>
+      <Show when={text() && finished() && turn().lastPrompt() === props.message.id}>
         <ReceiptLine
           receipt={turn().receipt()}
           model={turn().model()}

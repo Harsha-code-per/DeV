@@ -4,6 +4,8 @@ DeV Code's notable changes. DeV started as a fork of OpenCode v1.19.4 (MIT); thi
 
 ## Unreleased
 
+- A message you send while DeV is working is added to the work instead of replacing it. DeV does what it asks, carries on with the earlier task, and reports on both at the end; it used to answer the new message, drop the earlier work and wait for you to say "go on". In the conversation, the message waits at the bottom marked QUEUED, then joins the running task as a "+" line, with one receipt and one answer for both.
+
 - Connecting a key no longer restarts DeV. It used to reload every plugin, MCP server and skill; now only the model list refreshes, which takes about a second.
 - DeV asks the provider whether a key works before saving it, in `/connect` and `devcode providers login`. A mistyped key is refused with the provider's reason and you can paste it again, instead of failing on your first message. The check sends no prompt and uses no tokens.
 - Cerebras is no longer listed as free, and DeV Auto (free) no longer uses it: Cerebras ended its free tier, and new accounts now get a one-time $5 credit that needs a card.
