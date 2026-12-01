@@ -2,17 +2,13 @@
 
 DeV Code's notable changes. DeV started as a fork of OpenCode v1.19.4 (MIT); this file covers what DeV added or changed since then.
 
-## Unreleased
+## 1.0.30 (2026-12-01)
 
-- Local voice is more accurate. Choosing "On, on this computer" in /voice now adds NVIDIA's Parakeet 0.6B model (about 460 MB once), which writes the final text when you release Space; the small model still shows the live text while you talk. In DeV's dictation test of 30 developer sentences in five voices, run on four slow cores like a basic laptop's, technical terms came out right 82% of the time, up from 68%. "On, on this computer, light" keeps only the small model and frees the space. Current voice users keep what they have until they choose.
+- Local voice is more accurate. Choosing "On, on this computer" in /voice now adds NVIDIA's Parakeet 0.6B model (about 460 MB once), which writes the final text when you release Space; the small model still shows the live text while you talk. On 15 developer sentences read aloud by a real person, technical terms came out right 59% of the time, up from 27%, and wrong words fell from 53% to 34%; on four slow cores like a basic laptop's, it still runs about eight times faster than you speak. "On, on this computer, light" keeps only the small model and frees the space. Current voice users keep what they have until they choose.
 - Tips on the home screen name the `devcode` command; some said `dev`.
-
 - Setting up free models is guided. Each free provider's key screen says what its free tier gives and links to the page where you get the key. After a free key connects, the list comes back until you have three, because DeV switches to another free provider when one hits its limit.
-
 - Each request is about 20% smaller: a new user's first request went from about 16,300 tokens to 13,100, so every free quota goes further. Every model now gets one short briefing instead of a long per-model prompt that told it to answer in a few words; the skills list is one line per skill; the code-intelligence tool is only offered when a language server is switched on; and several tool descriptions say the same in fewer words.
-
 - A message you send while DeV is working is added to the work instead of replacing it. DeV does what it asks, carries on with the earlier task, and reports on both at the end; it used to answer the new message, drop the earlier work and wait for you to say "go on". In the conversation, the message waits at the bottom marked QUEUED, then joins the running task as a "+" line, with one receipt and one answer for both.
-
 - Connecting a key no longer restarts DeV. It used to reload every plugin, MCP server and skill; now only the model list refreshes, which takes about a second.
 - DeV asks the provider whether a key works before saving it, in `/connect` and `devcode providers login`. A mistyped key is refused with the provider's reason and you can paste it again, instead of failing on your first message. The check sends no prompt and uses no tokens.
 - Cerebras is no longer listed as free, and DeV Auto (free) no longer uses it: Cerebras ended its free tier, and new accounts now get a one-time $5 credit that needs a card.
