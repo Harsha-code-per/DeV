@@ -179,7 +179,7 @@ export function usePromptVoice(input: () => TextareaRenderable | undefined) {
     return true
   }
 
-  async function enable(choice: "off" | Voice.Engine) {
+  async function enable(choice: "off" | "light" | Voice.Engine) {
     dialog.clear()
     if (choice === "off") {
       cancel()
@@ -200,10 +200,11 @@ export function usePromptVoice(input: () => TextareaRenderable | undefined) {
       }
     }
     await Voice.prepare().catch(() => {})
-    if (choice === "local" && !(await Voice.localInstalled())) {
+    if (choice === "light") await Voice.removeAccurate()
+    if (choice !== "cloud" && (!(await Voice.localInstalled()) || (choice === "local" && !(await Voice.accurateInstalled())))) {
       setState("installing")
       try {
-        await Voice.installLocal(setProgress)
+        await Voice.installLocal(setProgress, choice === "local")
       } catch (error) {
         fail(error)
         return
@@ -212,10 +213,10 @@ export function usePromptVoice(input: () => TextareaRenderable | undefined) {
       }
       setState("idle")
     }
-    kv.set("voice", choice)
+    kv.set("voice", choice === "light" ? "local" : choice)
     toast.show({
       variant: "success",
-      message: `Voice is on (${choice === "local" ? "on this computer" : "cloud"}). Hold Space to talk, release to stop. Esc cancels.`,
+      message: `Voice is on (${choice === "cloud" ? "cloud" : "on this computer"}). Hold Space to talk, release to stop. Esc cancels.`,
       duration: 6000,
     })
   }
@@ -223,20 +224,30 @@ export function usePromptVoice(input: () => TextareaRenderable | undefined) {
   async function open() {
     const local = Voice.localSupported()
     const cloud = await Voice.cloudProvider()
+    const accurate = await Voice.accurateInstalled()
     dialog.replace(() => (
-      <DialogSelect<"off" | Voice.Engine>
+      <DialogSelect<"off" | "light" | Voice.Engine>
         title="Voice"
         flat={true}
-        current={engine() === "off" ? "local" : engine()}
+        current={engine() === "off" ? "local" : engine() === "local" && !accurate ? "light" : engine()}
         options={[
           {
             value: "local",
             title: cloud ? "On, on this computer" : "On, on this computer (Recommended)",
             description: local
-              ? "Free, private and offline (about 130 MB once). Good for plain sentences; it can get names and technical words wrong."
+              ? "Free, private and offline. Gets most technical words right; about 600 MB once and up to 2 GB of memory while you talk."
               : "Not available for this computer; use cloud.",
             disabled: !local,
             onSelect: () => void enable("local"),
+          },
+          {
+            value: "light",
+            title: "On, on this computer, light",
+            description: local
+              ? "About 130 MB and fast on any computer, but it gets more names and technical words wrong."
+              : "Not available for this computer; use cloud.",
+            disabled: !local,
+            onSelect: () => void enable("light"),
           },
           {
             value: "cloud",

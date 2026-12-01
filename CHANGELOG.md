@@ -4,6 +4,9 @@ DeV Code's notable changes. DeV started as a fork of OpenCode v1.19.4 (MIT); thi
 
 ## Unreleased
 
+- Local voice is more accurate. Choosing "On, on this computer" in /voice now adds NVIDIA's Parakeet 0.6B model (about 460 MB once), which writes the final text when you release Space; the small model still shows the live text while you talk. In DeV's dictation test of 30 developer sentences in five voices, run on four slow cores like a basic laptop's, technical terms came out right 82% of the time, up from 68%. "On, on this computer, light" keeps only the small model and frees the space. Current voice users keep what they have until they choose.
+- Tips on the home screen name the `devcode` command; some said `dev`.
+
 - Setting up free models is guided. Each free provider's key screen says what its free tier gives and links to the page where you get the key. After a free key connects, the list comes back until you have three, because DeV switches to another free provider when one hits its limit.
 
 - Each request is about 20% smaller: a new user's first request went from about 16,300 tokens to 13,100, so every free quota goes further. Every model now gets one short briefing instead of a long per-model prompt that told it to answer in a few words; the skills list is one line per skill; the code-intelligence tool is only offered when a language server is switched on; and several tool descriptions say the same in fewer words.

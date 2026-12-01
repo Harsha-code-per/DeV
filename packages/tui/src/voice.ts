@@ -40,11 +40,20 @@ const MODEL = {
   name: "sherpa-onnx-nemo-parakeet_tdt_ctc_110m-en-36000-int8",
   sha256: "17f945007b52ccd8b7200ffc7c5652e9e8e961dfdf479cefcabd06cf5703630b",
 }
+// NVIDIA Parakeet TDT 0.6B v2, English, int8 (CC-BY-4.0): writes the final text when Space is released. On four
+// slow cores it got 82% of technical terms right in DeV's dictation test, against 68% for the 110M model, which
+// still shows the live text because it is about four times faster.
+const ACCURATE = {
+  name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+  sha256: "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
+}
 const RATE = 16000
 
 const root = path.join(Global.Path.cache, "voice")
 const engineDir = path.join(root, `sherpa-onnx-${ENGINE_VERSION}`)
 const modelDir = path.join(root, MODEL.name)
+const accurateDir = path.join(root, ACCURATE.name)
+const accurateFiles = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"]
 const exe = path.join(engineDir, "bin", process.platform === "win32" ? "sherpa-onnx-offline.exe" : "sherpa-onnx-offline")
 // The engine's C library, which live transcription loads once and keeps in memory.
 const library =
@@ -62,8 +71,22 @@ export async function localInstalled() {
   return (await Promise.all(files.map((file) => Bun.file(file).exists()))).every(Boolean)
 }
 
-/** Downloads the engine (~25 MB) and the English model (~100 MB) once, checking each archive's SHA-256. */
-export async function installLocal(progress: (text: string) => void) {
+export function accurateInstalled() {
+  return Bun.file(path.join(accurateDir, ".ready")).exists()
+}
+
+/** Frees the accurate model's disk space; local voice then uses the light model for the final text too. */
+export async function removeAccurate() {
+  live?.worker.terminate()
+  live = undefined
+  await fs.rm(accurateDir, { recursive: true, force: true })
+}
+
+/**
+ * Downloads the engine (~25 MB) and the light English model (~100 MB) once, and with `accurate` the accurate model
+ * (~460 MB), checking each archive's SHA-256.
+ */
+export async function installLocal(progress: (text: string) => void, accurate = false) {
   const engine = ENGINES[`${process.platform}-${process.arch}`]
   if (!engine) throw new Error("The local voice engine has no build for this computer. Use cloud voice instead.")
   // 1.0.3 installs had no C library on Windows; a missing library installs the engine again.
@@ -111,6 +134,24 @@ export async function installLocal(progress: (text: string) => void) {
       },
       target: modelDir,
     })
+  }
+  if (accurate && !(await accurateInstalled())) {
+    await installArchive({
+      url: `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${ACCURATE.name}.tar.bz2`,
+      sha256: ACCURATE.sha256,
+      label: "accurate English speech model",
+      progress,
+      keep: async (extracted, target) => {
+        await fs.mkdir(target, { recursive: true })
+        await Promise.all(
+          accurateFiles.map((file) => fs.copyFile(path.join(extracted, ACCURATE.name, file), path.join(target, file))),
+        )
+      },
+      target: accurateDir,
+    })
+    // The loaded worker started without it; the next recording starts one that has it.
+    live?.worker.terminate()
+    live = undefined
   }
 }
 
@@ -337,16 +378,17 @@ function microphoneError(detail: string) {
 export async function transcribe(samples: Int16Array, engine: Engine, hints: string[]) {
   if (samples.length < RATE / 4) return ""
   if (engine === "cloud") return transcribeCloud(samples, hints)
-  return (await partial(samples)) ?? transcribeOnce(samples)
+  return (await partial(samples, true)) ?? transcribeOnce(samples)
 }
 
 // Live transcription runs the engine's C library in a worker, so the model loads once (~0.7 s) and
 // each pass over the audio so far takes about 0.1 s without holding up the screen. The offsets are
 // fields of SherpaOnnxOfflineRecognizerConfig in sherpa-onnx 2.0.1's c-api.h, the same on every
 // 64-bit platform: feat_config.sample_rate 0, feature_dim 4, model_config.nemo_ctc.model 40,
-// tokens 104, num_threads 112, provider 120, decoding_method 528, size 624.
+// tokens 104, num_threads 112, provider 120, decoding_method 528, size 624; the accurate model also sets
+// model_config.transducer.encoder 8, decoder 16, joiner 24 and model_type 128.
 const LIVE_WORKER = `import { CString, dlopen, FFIType, ptr, read } from "bun:ffi"
-let api, recognizer
+let api, recognizer, accurate
 const keep = []
 const text = (value) => { const bytes = new TextEncoder().encode(value + "\\0"); keep.push(bytes); return BigInt(ptr(bytes)) }
 self.onmessage = ({ data }) => {
@@ -362,25 +404,32 @@ self.onmessage = ({ data }) => {
         SherpaOnnxGetOfflineStreamResult: { args: [FFIType.ptr], returns: FFIType.ptr },
         SherpaOnnxDestroyOfflineRecognizerResult: { args: [FFIType.ptr], returns: FFIType.void },
       }).symbols
-      const config = new DataView(new ArrayBuffer(624))
-      config.setInt32(0, ${RATE}, true)
-      config.setInt32(4, 80, true)
-      config.setBigUint64(40, text(data.model), true)
-      config.setBigUint64(104, text(data.tokens), true)
-      config.setInt32(112, 2, true)
-      config.setBigUint64(120, text("cpu"), true)
-      config.setBigUint64(528, text("greedy_search"), true)
-      recognizer = api.SherpaOnnxCreateOfflineRecognizer(ptr(new Uint8Array(config.buffer)))
+      const create = (fields) => {
+        const config = new DataView(new ArrayBuffer(624))
+        config.setInt32(0, ${RATE}, true)
+        config.setInt32(4, 80, true)
+        for (const [offset, value] of fields) config.setBigUint64(offset, text(value), true)
+        config.setInt32(112, 2, true)
+        config.setBigUint64(120, text("cpu"), true)
+        config.setBigUint64(528, text("greedy_search"), true)
+        return api.SherpaOnnxCreateOfflineRecognizer(ptr(new Uint8Array(config.buffer)))
+      }
+      recognizer = create([[40, data.model], [104, data.tokens]])
       if (!recognizer) throw new Error("the speech model did not load")
       postMessage({ type: "ready" })
+      // Loaded after the light model, so the live text isn't held up by it (about 2 s).
+      if (data.accurate)
+        accurate = create([[8, data.accurate.encoder], [16, data.accurate.decoder], [24, data.accurate.joiner],
+          [104, data.accurate.tokens], [128, "nemo_transducer"]]) || undefined
     } catch (error) {
       postMessage({ type: "error", message: String(error && error.message || error) })
     }
     return
   }
-  const stream = api.SherpaOnnxCreateOfflineStream(recognizer)
+  const model = data.final && accurate ? accurate : recognizer
+  const stream = api.SherpaOnnxCreateOfflineStream(model)
   api.SherpaOnnxAcceptWaveformOffline(stream, ${RATE}, ptr(data.samples), data.samples.length)
-  api.SherpaOnnxDecodeOfflineStream(recognizer, stream)
+  api.SherpaOnnxDecodeOfflineStream(model, stream)
   const result = api.SherpaOnnxGetOfflineStreamResult(stream)
   const value = new CString(read.ptr(result, 0)).toString()
   api.SherpaOnnxDestroyOfflineRecognizerResult(result)
@@ -417,6 +466,9 @@ function liveEngine() {
     preload: process.platform === "win32" ? path.join(engineDir, "bin", "onnxruntime.dll") : undefined,
     model: path.join(modelDir, "model.int8.onnx"),
     tokens: path.join(modelDir, "tokens.txt"),
+    accurate: existsSync(path.join(accurateDir, ".ready"))
+      ? Object.fromEntries(accurateFiles.map((file) => [file.split(".")[0], path.join(accurateDir, file)]))
+      : undefined,
   })
   const current = { worker, ready, next: 0, pending }
   ready.catch((error: Error) => {
@@ -434,7 +486,7 @@ function liveEngine() {
  * library cannot load here (the caller then transcribes once at the end). The model is freed
  * after ten idle minutes.
  */
-export async function partial(samples: Int16Array) {
+export async function partial(samples: Int16Array, final = false) {
   if (liveFailed || samples.length === 0 || !(await Bun.file(library).exists())) return
   const engine = liveEngine()
   const loaded = await engine.ready.then(
@@ -452,7 +504,7 @@ export async function partial(samples: Int16Array) {
   const id = engine.next++
   return new Promise<string>((resolve) => {
     engine.pending.set(id, resolve)
-    engine.worker.postMessage({ type: "decode", id, samples: floats }, [floats.buffer])
+    engine.worker.postMessage({ type: "decode", id, samples: floats, final }, [floats.buffer])
   })
 }
 
@@ -465,14 +517,15 @@ async function transcribeOnce(samples: Int16Array) {
   const file = path.join(Global.Path.tmp, `voice-${process.pid}-${Date.now()}.wav`)
   await Bun.write(file, wav(samples))
   try {
+    const model = (await accurateInstalled())
+      ? [
+          ...accurateFiles.slice(0, 3).map((name) => `--${name.split(".")[0]}=${path.join(accurateDir, name)}`),
+          `--tokens=${path.join(accurateDir, "tokens.txt")}`,
+          "--model-type=nemo_transducer",
+        ]
+      : [`--nemo-ctc-model=${path.join(modelDir, "model.int8.onnx")}`, `--tokens=${path.join(modelDir, "tokens.txt")}`]
     const proc = Bun.spawn(
-      [
-        exe,
-        `--nemo-ctc-model=${path.join(modelDir, "model.int8.onnx")}`,
-        `--tokens=${path.join(modelDir, "tokens.txt")}`,
-        "--num-threads=2",
-        file,
-      ],
+      [exe, ...model, "--num-threads=2", file],
       { stdout: "pipe", stderr: "pipe" },
     )
     const [stdout, stderr, code] = await Promise.all([
