@@ -213,7 +213,7 @@ const layer = Layer.effect(
           }
         }
 
-        yield* config.get()
+        const cfg = yield* config.get()
         const questionEnabled = ["app", "cli", "desktop"].includes(flags.client) || flags.enableQuestionTool
 
         const tool = yield* Effect.all({
@@ -273,7 +273,8 @@ const layer = Layer.effect(
             ...(tool.execute ? [tool.execute] : []),
             // Only offered when another coding agent's CLI is installed.
             ...(ExternalAgent.installed().length > 0 ? [tool.externalAgent] : []),
-            ...(flags.experimentalLspTool ? [tool.lsp] : []),
+            // Language servers are off unless the config turns them on; without one the tool can't answer.
+            ...(flags.experimentalLspTool && cfg.lsp ? [tool.lsp] : []),
             ...(flags.experimentalPlanMode && flags.client === "cli" ? [tool.plan, tool.planEnter, tool.goal] : []),
           ],
           task: tool.task,

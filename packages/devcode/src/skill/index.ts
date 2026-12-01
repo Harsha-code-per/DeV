@@ -542,18 +542,14 @@ export function render(skill: Info, input: { project: string; sessionID?: string
 export function fmt(list: Info[], opts: { verbose: boolean }) {
   const described = list.filter((skill) => skill.description !== undefined)
   if (described.length === 0) return "No skills are currently available."
+  // One line per skill, sent with every request: XML tags cost about 15 tokens a skill, and a description past
+  // 200 characters is cut, since the skill itself carries the details once it is loaded by name.
   if (opts.verbose) {
     return [
       "<available_skills>",
       ...described
         .toSorted((a, b) => a.name.localeCompare(b.name))
-        .flatMap((skill) => [
-          "  <skill>",
-          `    <name>${skill.name}</name>`,
-          `    <description>${skill.description}</description>`,
-          // No location: the skill tool loads by name and tells the model the skill's folder then.
-          "  </skill>",
-        ]),
+        .map((skill) => `- ${skill.name}: ${clip(skill.description!.trim().replace(/\s+/g, " "))}`),
       "</available_skills>",
     ].join("\n")
   }
@@ -564,6 +560,10 @@ export function fmt(list: Info[], opts: { verbose: boolean }) {
       .toSorted((a, b) => a.name.localeCompare(b.name))
       .map((skill) => `- **${skill.name}**: ${skill.description}`),
   ].join("\n")
+}
+
+function clip(text: string) {
+  return text.length <= 200 ? text : `${text.slice(0, 197).trimEnd()}…`
 }
 
 export const node = LayerNode.make({

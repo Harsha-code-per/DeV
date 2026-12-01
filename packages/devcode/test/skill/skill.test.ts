@@ -84,8 +84,8 @@ describe("skill", () => {
         { verbose: true },
       )
 
-      expect(output).toContain("<name>tagged-skill</name>")
-      expect(output).toContain("<description>A built-in skill.</description>")
+      expect(output).toContain("- tagged-skill: ")
+      expect(output).toContain("- built-in-skill: A built-in skill.")
       expect(output).not.toContain("SKILL.md")
       expect(output).not.toContain("<location>")
     }),

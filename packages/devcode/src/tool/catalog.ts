@@ -28,7 +28,7 @@ export const CatalogTool = Tool.define(
       description: [
         DESCRIPTION,
         "Catalog entries:",
-        ...Catalog.entries().map((entry) => `- ${entry.id} [${entry.kind}]: ${entry.name} (${entry.tags.join(", ")})`),
+        ...Catalog.entries().map((entry) => `- ${entry.id}: ${entry.tags.join(", ")}`),
       ].join("\n"),
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
