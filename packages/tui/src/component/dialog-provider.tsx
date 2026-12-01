@@ -30,6 +30,29 @@ const FREE_TIER = [
   "cloudflare-workers-ai",
   "freellmapi",
 ]
+// Where each free provider hands out keys, and what its free tier gives. Each free key is one more place the free
+// router can switch to when another provider hits its limit, so the guide asks for a few.
+const FREE_KEYS: Record<string, { url: string; note: string }> = {
+  nvidia: { url: "https://build.nvidia.com/settings/api-keys", note: "Many open models, about 40 requests a minute." },
+  google: {
+    url: "https://aistudio.google.com/apikey",
+    note: "Gemini models with a small daily allowance. Google may use free-tier prompts to improve its products.",
+  },
+  openrouter: {
+    url: "https://openrouter.ai/settings/keys",
+    note: "Free models with a daily request cap, which a one-time $10 top-up raises.",
+  },
+  groq: { url: "https://console.groq.com/keys", note: "Very fast, but a small per-minute limit: short tasks only." },
+  mistral: {
+    url: "https://console.mistral.ai/api-keys",
+    note: "The free Experiment plan needs phone verification, and its prompts may be used for training.",
+  },
+  cohere: { url: "https://dashboard.cohere.com/api-keys", note: "A trial key with a monthly call limit." },
+  huggingface: { url: "https://huggingface.co/settings/tokens", note: "Small monthly credits for hosted models." },
+}
+// With this many free providers, one hitting its limit no longer stops the work.
+const ENOUGH_FREE = 3
+
 const PROVIDER_PRIORITY: Record<string, number> = Object.fromEntries(
   [...FREE_TIER, "openai", "github-copilot", "anthropic"].map((id, index) => [id, index]),
 )
@@ -434,7 +457,18 @@ function ApiMethod(props: ApiMethodProps) {
               </text>
             </box>
           ),
-        })[props.providerID] ?? undefined
+        })[props.providerID] ??
+        (FREE_KEYS[props.providerID]
+          ? (
+              <box gap={1}>
+                <text fg={theme.textMuted}>{FREE_KEYS[props.providerID].note}</text>
+                <text fg={theme.text}>
+                  Get a free key at <span style={{ fg: theme.primary }}>{FREE_KEYS[props.providerID].url}</span> and
+                  paste it here. DeV checks it before saving.
+                </text>
+              </box>
+            )
+          : undefined)
       }
       onConfirm={async (value) => {
         if (!value) return
@@ -479,8 +513,18 @@ function ApiMethod(props: ApiMethodProps) {
         // A free key goes straight to the free router, which skips any model that's busy or stuck.
         if (FREE_TIER.includes(props.providerID)) {
           local.model.set({ providerID: "auto", modelID: "free" }, { recent: true })
-          toast.show({ variant: "success", message: "Connected. DeV will use the best free model it can reach." })
-          dialog.clear()
+          const free = sync.data.provider_next.connected.filter((id) => FREE_TIER.includes(id)).length
+          if (free >= ENOUGH_FREE) {
+            toast.show({ variant: "success", message: "Connected. DeV will use the best free model it can reach." })
+            dialog.clear()
+            return
+          }
+          // Back to the list, so a few free keys go in one sitting.
+          toast.show({
+            variant: "success",
+            message: `Connected (${free} free provider${free === 1 ? "" : "s"}). Add another so DeV can switch when one hits its limit, or press Esc to start.`,
+          })
+          dialog.replace(() => <DialogProvider />)
           return
         }
         dialog.replace(() => <DialogModel providerID={props.providerID} />)

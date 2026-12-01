@@ -4,6 +4,8 @@ DeV Code's notable changes. DeV started as a fork of OpenCode v1.19.4 (MIT); thi
 
 ## Unreleased
 
+- Setting up free models is guided. Each free provider's key screen says what its free tier gives and links to the page where you get the key. After a free key connects, the list comes back until you have three, because DeV switches to another free provider when one hits its limit.
+
 - Each request is about 20% smaller: a new user's first request went from about 16,300 tokens to 13,100, so every free quota goes further. Every model now gets one short briefing instead of a long per-model prompt that told it to answer in a few words; the skills list is one line per skill; the code-intelligence tool is only offered when a language server is switched on; and several tool descriptions say the same in fewer words.
 
 - A message you send while DeV is working is added to the work instead of replacing it. DeV does what it asks, carries on with the earlier task, and reports on both at the end; it used to answer the new message, drop the earlier work and wait for you to say "go on". In the conversation, the message waits at the bottom marked QUEUED, then joins the running task as a "+" line, with one receipt and one answer for both.
