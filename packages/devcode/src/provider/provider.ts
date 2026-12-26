@@ -1445,6 +1445,7 @@ const layer = Layer.effect(
         const bridge = yield* EffectBridge.make()
         const cfg = yield* config.get()
         const modelsDev = yield* modelsDevSvc.get()
+        AutoProvider.rate(modelsDev)
         const catalog = mapValues(pickBy(modelsDev, (_, id) => !UNAVAILABLE_PROVIDERS.includes(id)), fromModelsDevProvider)
         const database = mapValues(catalog, toPublicInfo)
 
@@ -1975,7 +1976,12 @@ const layer = Layer.effect(
           Effect.catchCause(() => Effect.succeed([])),
         ),
       )
-      return AutoProvider.language(list.flat())
+      if (!Flag.DEV_DISABLE_BUNDLED_DEFAULTS) yield* Effect.promise(() => AutoProvider.check(list.flat()).ready)
+      // The checks may have changed the order; a model that dropped out of the list goes last.
+      const order = AutoProvider.candidates(s.providers)
+      return AutoProvider.language(
+        sortBy(list.flat(), (item) => (order.includes(item.model) ? order.indexOf(item.model) : order.length)),
+      )
     })
 
     const closest = Effect.fn("Provider.closest")(function* (providerID: ProviderV2.ID, query: string[]) {

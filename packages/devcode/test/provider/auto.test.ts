@@ -435,3 +435,141 @@ describe("AutoProvider attachments", () => {
     expect(AutoProvider.candidates(providers).map((m) => String(m.id))).toContain("llama-vision")
   })
 })
+
+describe("AutoProvider picks the strongest model that answers", () => {
+  const stream = (...parts: unknown[]) =>
+    fake(async () => ({ stream: new ReadableStream({ start: (c) => (parts.forEach((p) => c.enqueue(p)), c.close()) }) }))
+  const calls = () => stream({ type: "tool-call", toolCallId: "1", toolName: "ready", input: "{}" })
+  const providersOf = (...models: Provider.Model[]) =>
+    models.reduce<any>((all, m) => {
+      all[m.providerID] ??= { id: m.providerID, models: {} }
+      all[m.providerID].models[m.id] = m
+      return all
+    }, {}) as Record<string, Provider.Info>
+  const ids = (...models: Provider.Model[]) => AutoProvider.candidates(providersOf(...models)).map((m) => String(m.id))
+
+  test("a weaker model that has answered many times does not outrank a stronger one that also answers", () => {
+    const weak = model("nvidia", "lock-weak", 0.5)
+    const strong = model("groq", "lock-strong", 5)
+    for (let i = 0; i < 35; i++) AutoProvider.record(weak, true)
+    AutoProvider.record(strong, true)
+    expect(ids(weak, strong)).toEqual(["lock-strong", "lock-weak"])
+  })
+
+  test("strength comes from what the same model costs elsewhere, since a free listing says 0", () => {
+    const small = model("nvidia", "org/small", 0)
+    const large = model("nvidia", "org/large", 0)
+    const listing = (id: string, output: number, canonical = id) => ({
+      id,
+      cost: { input: 0, output },
+      canonical_model_id: canonical,
+    })
+    AutoProvider.rate({
+      nvidia: { models: { a: listing("org/small", 0), b: listing("org/large", 0) } },
+      paid: { models: { a: listing("small", 0.3, "org/small"), b: listing("large", 9, "org/large") } },
+    })
+    expect(ids(small, large)).toEqual(["org/large", "org/small"])
+  })
+
+  test("a model that stops answering is dropped after a few failures, however good its record", () => {
+    const old = model("nvidia", "drop-old", 5)
+    const next = model("groq", "drop-next", 1)
+    for (let i = 0; i < 40; i++) AutoProvider.record(old, true)
+    AutoProvider.record(next, true)
+    expect(ids(old, next)[0]).toBe("drop-old")
+    for (let i = 0; i < 4; i++) AutoProvider.record(old, false)
+    expect(ids(old, next)[0]).toBe("drop-next")
+  })
+
+  test("a check promotes a stronger model that answers and keeps out one that can't call tools", async () => {
+    const working = model("nvidia", "check-working", 1)
+    const better = model("groq", "check-better", 5)
+    const chatty = model("mistral", "check-chatty", 9)
+    AutoProvider.record(working, true)
+    expect(ids(working, better, chatty)[0]).toBe("check-working")
+    const again: string[] = []
+    const list = [
+      { model: working, language: fake(async () => (again.push("working"), Promise.reject(rateLimited))) },
+      { model: better, language: calls() },
+      { model: chatty, language: stream({ type: "text-delta", id: "1", delta: "ready" }) },
+    ]
+    await AutoProvider.check(list).done
+    expect(ids(working, better, chatty)).toEqual(["check-better", "check-working", "check-chatty"])
+    // The working model has nothing to prove, so it isn't asked.
+    expect(again).toEqual([])
+  })
+
+  test("with a working model a check never delays the request; with none it waits for the first answer", async () => {
+    const working = model("nvidia", "wait-working", 1)
+    const hanging = model("groq", "wait-hanging", 5)
+    AutoProvider.record(working, true)
+    const never = fake(() => new Promise(() => {}))
+    const started = Date.now()
+    await AutoProvider.check([
+      { model: working, language: calls() },
+      { model: hanging, language: never },
+    ]).ready
+    expect(Date.now() - started).toBeLessThan(200)
+
+    const first = model("mistral", "wait-first", 1)
+    const stuck = model("cohere", "wait-stuck", 5)
+    await AutoProvider.check(
+      [
+        { model: stuck, language: never },
+        { model: first, language: calls() },
+      ],
+      { graceMs: 20 },
+    ).ready
+    expect(ids(stuck, first)[0]).toBe("wait-first")
+  })
+
+  test("models Google leaves out of its free tier are never used, so a key with billing isn't charged for them", () => {
+    const pro = model("google", "gemini-pro", 2)
+    const flash = model("google", "gemini-flash", 1.5)
+    expect(ids(pro, flash)).toEqual(["gemini-flash"])
+  })
+
+  test("one provider can't fill every slot", () => {
+    const many = Array.from({ length: 12 }, (_, i) => model("mistral", `slot-${i}`, 5))
+    expect(ids(...many, model("nvidia", "slot-other", 1))).toContain("slot-other")
+  })
+
+  test("however many weaker models work, a stronger untried one is still offered for a check", () => {
+    const weak = ["nvidia", "groq", "mistral", "cohere"].flatMap((p) =>
+      Array.from({ length: 3 }, (_, i) => model(p, `${p}-works-${i}`, 1)),
+    )
+    weak.forEach((m) => AutoProvider.record(m, true))
+    const strong = model("huggingface", "untried-strong", 9)
+    const order = ids(...weak, strong)
+    expect(order).toContain("untried-strong")
+    // Offered for a check, but a request still goes to a model that works.
+    expect(order.indexOf("untried-strong")).toBeGreaterThan(0)
+  })
+
+  test("a second request that starts during the first check waits for it too", async () => {
+    const slow = model("groq", "share-slow", 5)
+    const list = [
+      {
+        model: slow,
+        language: fake(async () => {
+          await Bun.sleep(80)
+          return {
+            stream: new ReadableStream({
+              start: (c) => (c.enqueue({ type: "tool-call", toolCallId: "1", toolName: "ready", input: "{}" }), c.close()),
+            }),
+          }
+        }),
+      },
+    ]
+    void AutoProvider.check(list, { graceMs: 0 })
+    await AutoProvider.check(list, { graceMs: 0 }).ready
+    expect(AutoProvider.score(slow)).toBeGreaterThan(0.5)
+  })
+
+  test("with nothing known to work, enough models are offered that one weaker than the busy ones is found", () => {
+    const busy = ["nvidia", "groq", "mistral"].flatMap((p) =>
+      Array.from({ length: 3 }, (_, i) => model(p, `${p}-busy-${i}`, 9)),
+    )
+    expect(ids(...busy, model("cohere", "fresh-modest", 1))).toContain("fresh-modest")
+  })
+})

@@ -69,6 +69,8 @@ export const Model = Schema.Struct({
   name: Schema.String,
   family: Schema.optional(Schema.String),
   release_date: Schema.String,
+  // The model's own name, shared by every provider that sells it.
+  canonical_model_id: Schema.optional(Schema.String),
   attachment: Schema.Boolean,
   reasoning: Schema.Boolean,
   temperature: Schema.Boolean,

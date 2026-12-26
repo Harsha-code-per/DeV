@@ -5,7 +5,7 @@ import {
   type LanguageModelV3StreamPart,
 } from "@ai-sdk/provider"
 import { APICallError } from "ai"
-import { sortBy } from "remeda"
+import { groupBy, mapValues, sortBy } from "remeda"
 import type { Provider } from "./provider"
 import { ProviderError } from "./error"
 import { ProviderTransform } from "./transform"
@@ -41,13 +41,30 @@ const FREE_TIER = new Set([
   "ollama",
   "lmstudio",
   "freellmapi",
+  // Free to people in AMD's developer program, paid for with program points rather than money.
+  "amd-tokenlab",
 ])
+// Google's free tier leaves out its Pro models, so one that answers would be charged to the key's billing account.
+const GOOGLE_FREE_BELOW = 2
+// How long background checks wait for a model, and how often one that didn't answer is asked again.
+// The same time a real request gives it to start, so a model that passes is quick enough to use.
+const CHECK_MS = 12_000
+const RECHECK_MS = 30 * 60_000
+// With no model known to answer, a request waits this long at most for the checks to find one, and
+// this much longer once one has, so a stronger model that is a little slower still counts.
+const CHECK_WAIT_MS = 6_000
+const CHECK_GRACE_MS = 1_500
+// No provider gets more of the first slots than this, so a broken one can't use up a request's tries.
+const MAX_PER_PROVIDER = 3
+const MAX_HOPEFUL = 4
+// With nothing known to work, this many from each provider are offered, so the first check finds a model
+// even when the strongest are all overloaded.
+const FIRST_CHECK_PER_PROVIDER = 6
 
 const cooldown = new Map<string, number>()
 
-// Measured quality: how often each free model answered without an error, kept across runs, so the
-// router learns which free models actually work for this user. Unknown models start neutral.
-// ponytail: one score per model; per task type (edit vs chat vs long context) would rank finer.
+// Which free models answer for this user, kept across runs. It decides whether a model is used at all,
+// never how good it is: ranking by it let the first model that worked stay on top forever.
 const STATS_FILE = path.join(Global.Path.state, "auto-free-stats.json")
 // `output` is a reply allowance learnt for the model: larger than the catalogue lists once a reply was
 // cut off at it, or REFUSED once the provider turned the larger one down.
@@ -65,15 +82,55 @@ export function score(model: Provider.Model) {
 
 export function record(model: Provider.Model, ok: boolean, until?: number) {
   const entry = (stats[key(model)] ??= { ok: 0, fail: 0 })
-  if (ok) entry.ok++
-  if (!ok) entry.fail++
-  entry.until = until
-  // Halve old counts so recent behaviour matters most.
-  if (entry.ok + entry.fail > 50) {
-    entry.ok = Math.round(entry.ok / 2)
-    entry.fail = Math.round(entry.fail / 2)
+  // Recent behaviour matters most. Free models come and go within minutes, so a long good record is worth
+  // about three failures, and one answer makes up for old ones.
+  if (ok) {
+    entry.ok = Math.min(entry.ok + 1, MAX_COUNT)
+    entry.fail = Math.floor(entry.fail / 2)
   }
+  if (!ok) {
+    entry.ok = Math.floor(entry.ok / 2)
+    entry.fail = Math.min(entry.fail + 1, MAX_COUNT)
+  }
+  entry.until = until
   save()
+}
+
+const MAX_COUNT = 10
+
+// What each model costs where it isn't free, by the catalogue's name for the model and by its listing.
+const prices = new Map<string, number>()
+
+type Listing = { readonly id: string; readonly cost?: { readonly output: number }; readonly canonical_model_id?: string }
+
+/**
+ * Learns how strong each model is from the catalogue. It lists no quality, but the same model is sold by
+ * many providers, and what they charge follows how capable it is.
+ */
+export function rate(catalog: Readonly<Record<string, { readonly models: Readonly<Record<string, Listing>> }>>) {
+  const listings = Object.entries(catalog).flatMap(([provider, info]) =>
+    Object.values(info.models).map((model) => ({ provider, model, name: model.canonical_model_id })),
+  )
+  const paid = listings.flatMap((item) =>
+    item.name && item.model.cost?.output ? [{ name: item.name, price: item.model.cost.output }] : [],
+  )
+  const medians = mapValues(
+    groupBy(paid, (item) => item.name),
+    (items) => items.map((item) => item.price).toSorted((a, b) => a - b)[Math.floor(items.length / 2)],
+  )
+  listings.forEach((item) => {
+    const price = item.name ? medians[item.name] : undefined
+    if (price) prices.set(`${item.provider}/${item.model.id}`, price)
+  })
+}
+
+function strength(model: Provider.Model) {
+  return prices.get(key(model)) ?? model.cost.output ?? 0
+}
+
+/** Working models first, then ones not tried lately, then ones that fail more than they answer. */
+function standing(model: Provider.Model) {
+  return -Math.sign(score(model) - 0.5)
 }
 
 const REFUSED = -1
@@ -224,35 +281,114 @@ export function watch(sessionID: string, listener: Listener) {
 // Explicit on purpose: a catalog price of 0 can just mean the price is missing, and DeV must never
 // spend the user's money without being asked.
 function isFree(model: Provider.Model) {
-  if (FREE_TIER.has(model.providerID) || model.id.endsWith(":free")) return true
-  return false
+  if (model.providerID === "google" && model.cost.input >= GOOGLE_FREE_BELOW) return false
+  return FREE_TIER.has(model.providerID) || model.id.endsWith(":free")
 }
 
 export function candidates(providers: Record<string, Provider.Info>, now = Date.now()) {
-  // Rank within each provider, then interleave providers so one broken provider
-  // (bad key, unsupported plan) can't fill every slot.
-  const groups = Object.values(providers)
+  const free = Object.values(providers)
     .filter((p) => p.id !== ID)
-    .map((p) =>
-      sortBy(
-        Object.values(p.models)
-          .filter((m) => m.capabilities.toolcall)
-          .filter((m) => isFree(m))
-          .filter((m) => (stats[key(m)]?.budget ?? MIN_BUDGET) >= MIN_BUDGET),
-        (m) => m.cost.input,
-        [(m) => m.limit.context, "desc"],
-        [(m) => m.release_date, "desc"],
-      ),
-    )
-  const interleaved = Array.from({ length: Math.max(0, ...groups.map((g) => g.length)) }, (_, i) =>
-    groups.flatMap((g) => (g[i] ? [g[i]] : [])),
-  ).flat()
-  // Models on cooldown go last; among the rest, the most reliable first (stable, so ties keep the interleave).
-  const ranked = sortBy(interleaved, (m) => cooling(m, now), [(m) => score(m), "desc"])
+    .flatMap((p) => Object.values(p.models))
+    .filter((m) => m.capabilities.toolcall && isFree(m) && (stats[key(m)]?.budget ?? MIN_BUDGET) >= MIN_BUDGET)
+  const sorted = sortBy(
+    free,
+    (m) => cooling(m, now),
+    standing,
+    [strength, "desc"],
+    [(m) => m.limit.context, "desc"],
+    [(m) => m.release_date, "desc"],
+  )
+  const top = (count: number) =>
+    Object.values(groupBy(sorted, (m) => m.providerID)).flatMap((models) => models.slice(0, count))
+  if (!sorted.some((m) => standing(m) < 0 && !cooling(m, now))) {
+    const wide = top(FIRST_CHECK_PER_PROVIDER)
+    return sorted.filter((m) => wide.includes(m))
+  }
+  const first = top(MAX_PER_PROVIDER)
+  const ranked = [...sorted.filter((m) => first.includes(m)), ...sorted.filter((m) => !first.includes(m))]
   // The best few that read each kind of attachment come along too, so a request with an image can reach
   // a model that sees it even when the top-ranked ones are text-only. language() picks per request.
   const readers = MEDIA.flatMap((kind) => ranked.filter((m) => m.capabilities.input?.[kind]).slice(0, 3))
-  return [...new Set([...ranked.slice(0, MAX_CANDIDATES), ...readers])]
+  // Stronger models that aren't known to answer come too, for check(): however many weaker ones work,
+  // a better one is still found.
+  const hopeful = sorted
+    .filter((m) => !cooling(m, now) && standing(m) >= 0 && strength(m) > strength(sorted[0]))
+    .slice(0, MAX_HOPEFUL)
+  return [...new Set([...ranked.slice(0, MAX_CANDIDATES), ...readers, ...hopeful])]
+}
+
+const checked = new Map<string, number>()
+// Checks under way, so requests that start together (a reply and its session title) share them.
+let running: Promise<unknown> | undefined
+
+/**
+ * Asks the models that aren't known to answer for one tiny tool call, so a stronger model is found without
+ * a real request ever waiting on one that hangs. `ready` resolves at once when some model already works;
+ * with none (a first run) it waits briefly for the checks to find one.
+ */
+export function check(
+  list: { model: Provider.Model; language: LanguageModelV3 }[],
+  opts: { graceMs?: number; now?: number } = {},
+) {
+  const now = opts.now ?? Date.now()
+  const due = list.filter(
+    (item) =>
+      standing(item.model) >= 0 &&
+      !cooling(item.model, now) &&
+      now - (checked.get(key(item.model)) ?? 0) > RECHECK_MS,
+  )
+  due.forEach((item) => checked.set(key(item.model), now))
+  const asked = due.map((item) =>
+    callsTool(item.language).then(
+      (ok) => {
+        // The check speaks for now, so an old run of failures doesn't outweigh it.
+        if (ok) stats[key(item.model)] = { ...stats[key(item.model)], ok: 0, fail: 0 }
+        record(item.model, ok)
+        if (!ok) throw new Error(`${key(item.model)} did not call the tool`)
+      },
+      (error) => {
+        cool(item.model, error)
+        throw error
+      },
+    ),
+  )
+  const done = Promise.allSettled(asked).then(() => {})
+  if (list.some((item) => standing(item.model) < 0 && !cooling(item.model, now))) return { done, ready: Promise.resolve() }
+  if (asked.length === 0) return { done, ready: running ?? Promise.resolve() }
+  const found = Promise.any(asked).then(
+    () => sleep(opts.graceMs ?? CHECK_GRACE_MS),
+    () => {},
+  )
+  const ready = Promise.race([done, found, sleep(CHECK_WAIT_MS)]).finally(() => {
+    if (running === ready) running = undefined
+  })
+  running = ready
+  return { done, ready }
+}
+
+async function callsTool(language: LanguageModelV3) {
+  const result = await language.doStream({
+    prompt: [{ role: "user", content: [{ type: "text", text: "Call the ready tool now." }] }],
+    tools: [{ type: "function", name: "ready", description: "Say you are ready.", inputSchema: { type: "object", properties: {} } }],
+    // Room for a model that thinks before it acts.
+    maxOutputTokens: 1_000,
+    abortSignal: AbortSignal.timeout(CHECK_MS),
+  })
+  const reader = result.stream.getReader()
+  try {
+    while (true) {
+      const next = await reader.read()
+      if (next.done) return false
+      if (next.value.type === "error") throw next.value.error
+      if (next.value.type === "tool-call") return true
+    }
+  } finally {
+    void reader.cancel().catch(() => {})
+  }
+}
+
+function sleep(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.())
 }
 
 const MEDIA = ["image", "pdf", "audio", "video"] as const
@@ -494,7 +630,7 @@ function problem(error: unknown) {
 function wait(status: number | undefined, retryAfter: number, error: unknown) {
   if (!Number.isNaN(retryAfter) && retryAfter > 0) return retryAfter * 1000
   // A spent daily quota won't come back in a minute.
-  if (status === 429 && /quota|billing|limit: 0/i.test(error instanceof Error ? error.message : "")) return 3_600_000
+  if (status === 429 && /quota|billing|limit: 0|per.day/i.test(error instanceof Error ? error.message : "")) return 3_600_000
   if (status === 429) return 60_000
   // Other 4xx (bad key, unsupported model or plan) won't fix itself soon.
   if (status !== undefined && status >= 400 && status < 500) return 600_000

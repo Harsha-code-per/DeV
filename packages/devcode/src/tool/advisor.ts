@@ -68,7 +68,6 @@ export const AdvisorTool = Tool.define<typeof Parameters, Metadata, Provider.Ser
     }
 
     // advisor_model when set; otherwise the free model most likely to be strongest.
-    // ponytail: "reasoning, then largest context" is a proxy for strength; use a quality ranking if the catalog gets one.
     function pick(sessionID: string) {
       return Effect.gen(function* () {
         const configured = (yield* config.get()).advisor_model
@@ -83,9 +82,8 @@ export const AdvisorTool = Tool.define<typeof Parameters, Metadata, Provider.Ser
         const free = AutoProvider.candidates(yield* provider.list()).filter(
           (model) => !current || model.providerID !== current.providerID || model.id !== current.id,
         )
-        return free.toSorted(
-          (a, b) => Number(b.capabilities.reasoning) - Number(a.capabilities.reasoning) || b.limit.context - a.limit.context,
-        )[0]
+        // Already ranked: the strongest one that answers comes first.
+        return free[0]
       })
     }
   }),
