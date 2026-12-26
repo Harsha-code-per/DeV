@@ -5,6 +5,7 @@ export * as Pointer from "./pointer"
 // tools that create a device in the kernel. The protocol is small enough to speak directly.
 import net from "net"
 import path from "path"
+import { setTimeout as sleep } from "node:timers/promises"
 
 export type Button = "left" | "right" | "middle"
 export type Area = { x: number; y: number; width: number; height: number }
@@ -40,12 +41,12 @@ export async function gesture(input: {
     wayland.send(POINTER, 1, uint(now()), ...position, uint(input.desktop.width), uint(input.desktop.height))
     frame()
     // Programs react to the pointer arriving (a hover, a menu) before they take a click.
-    await Bun.sleep(60)
+    await sleep(60)
     for (let click = 0; click < (input.clicks ?? 0); click++) {
       for (const state of [1, 0]) {
         wayland.send(POINTER, 2, uint(now()), uint(BUTTONS[input.button ?? "left"]), uint(state))
         frame()
-        await Bun.sleep(30)
+        await sleep(30)
       }
     }
     if (input.scroll) {
@@ -54,7 +55,7 @@ export async function gesture(input: {
         wayland.send(POINTER, 5, uint(0))
         wayland.send(POINTER, 7, uint(now()), uint(0), uint(step * 15 * 256), uint(step))
         frame()
-        await Bun.sleep(20)
+        await sleep(20)
       }
     }
     await wayland.sync(LAST_SYNC)
@@ -105,7 +106,7 @@ async function connect() {
     await Promise.race([
       answered,
       failure,
-      Bun.sleep(TIMEOUT_MS).then(() => {
+      sleep(TIMEOUT_MS).then(() => {
         throw new Error("The desktop didn't answer")
       }),
     ])

@@ -6,9 +6,13 @@ export * as Desktop from "."
 // ponytail: Linux with Hyprland or Sway. X11, GNOME, KDE, macOS and Windows each need their own windows(),
 // focus() and gesture(); everything above those is shared.
 import { spawn } from "child_process"
+import { existsSync, readFileSync } from "fs"
 import fs from "fs/promises"
 import path from "path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { Global } from "@dev-ai/core/global"
+import { Hash } from "@dev-ai/core/util/hash"
+import { which } from "@dev-ai/core/util/which"
 import { Process } from "@/util/process"
 import { Pointer } from "./pointer"
 
@@ -20,6 +24,9 @@ export type Window = {
   focused: boolean
   /** On a screen now, not on a workspace that isn't shown. */
   visible: boolean
+  /** DeV runs in it: the terminal, editor or app that shows DeV's own questions. */
+  own: boolean
+  floating: boolean
 }
 
 export type Line = { n: number; text: string; area: Pointer.Area }
@@ -51,7 +58,7 @@ export function supported() {
 /** Why DeV can't use this desktop, or nothing when it can. */
 export function problem() {
   if (!supported()) return "DeV can use Hyprland and Sway desktops on Linux so far, and this isn't one of them."
-  const missing = Object.entries(PROGRAMS).filter(([name]) => !Bun.which(name))
+  const missing = Object.entries(PROGRAMS).filter(([name]) => !which(name))
   if (missing.length === 0) return undefined
   return `Install ${missing.map(([name, use]) => `${name} (${use})`).join(", ")} with your package manager, then try again.`
 }
@@ -74,6 +81,8 @@ export async function windows(): Promise<Window[]> {
         area: { x: item.at[0], y: item.at[1], width: item.size[0], height: item.size[1] },
         focused: item.address === active?.address,
         visible: shown.has(item.workspace?.id),
+        own: ancestors().has(item.pid),
+        floating: item.floating,
       }))
   }
   const list: Window[] = []
@@ -86,11 +95,28 @@ export async function windows(): Promise<Window[]> {
         area: { ...node.rect },
         focused: node.focused,
         visible: node.visible,
+        own: ancestors().has(node.pid),
+        floating: node.type === "floating_con",
       })
     ;[...(node.nodes ?? []), ...(node.floating_nodes ?? [])].forEach(walk)
   }
   walk(JSON.parse((await run(["swaymsg", "-t", "get_tree", "-r"])).toString()))
   return list.toSorted((a, b) => Number(b.focused) - Number(a.focused))
+}
+
+/** This process and those it was started by, which include the program whose window DeV is in. */
+function ancestors() {
+  const found = new Set<number>()
+  for (let pid = process.pid; pid > 1 && !found.has(pid); ) {
+    found.add(pid)
+    try {
+      // "pid (name) state parent …", where the name can hold spaces and brackets.
+      pid = Number(readFileSync(`/proc/${pid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[1])
+    } catch {
+      break
+    }
+  }
+  return found
 }
 
 /** All screens together. */
@@ -128,8 +154,29 @@ export async function focus(window: Window): Promise<Window> {
   }, 1_500)
   if (!now) throw new Error(`Couldn't bring "${window.title}" to the front. It may have been closed.`)
   // Let it finish moving or drawing.
-  await Bun.sleep(150)
+  await sleep(150)
   return now
+}
+
+/** Puts a window in the bottom right corner, above the others and on every workspace. */
+export async function dock(window: Window, size: { width: number; height: number }) {
+  const screen = await bounds()
+  const gap = 24
+  const [x, y] = [screen.x + screen.width - size.width - gap, screen.y + screen.height - size.height - gap]
+  if (kind() === "sway")
+    await run([
+      "swaymsg",
+      `[con_id=${window.id}] floating enable, sticky enable, resize set ${size.width} ${size.height}, move absolute position ${x} ${y}`,
+    ])
+  if (kind() !== "hyprland") return
+  const at = `window = 'address:${window.id}'`
+  for (const dispatch of [
+    `hl.dsp.window.float({ action = 'on', ${at} })`,
+    `hl.dsp.window.resize({ x = ${size.width}, y = ${size.height}, relative = false, ${at} })`,
+    `hl.dsp.window.move({ x = ${x}, y = ${y}, relative = false, ${at} })`,
+    `hl.dsp.window.pin({ action = 'on', ${at} })`,
+  ])
+    await run(["hyprctl", "dispatch", dispatch])
 }
 
 export type App = { id: string; name: string; exec: string }
@@ -192,9 +239,11 @@ export async function open(what: { app: App } | { url: string }) {
 export async function read(window: Window): Promise<Reading> {
   const [picture, language] = await Promise.all([capture(window.area), languageArgs()])
   const out = await run(
-    ["tesseract", "-", "-", ...language, "--psm", "11", "-c", "tessedit_create_tsv=1"],
+    // Method 2 judges each spot by its surroundings. The usual one judges the whole picture at once, and lost every
+    // button on a light page.
+    ["tesseract", "-", "-", ...language, "--psm", "11", "-c", "thresholding_method=2", "-c", "tessedit_create_tsv=1"],
     // One thread is faster than several here (0.66 s against 0.81 s for a full screen).
-    { input: picture, env: { ...process.env, OMP_THREAD_LIMIT: "1" } },
+    { input: darkOnLight(picture), env: { ...process.env, OMP_THREAD_LIMIT: "1" } },
   )
   return { window, lines: parseLines(out.toString(), window.area) }
 }
@@ -205,8 +254,33 @@ export async function capture(area: Pointer.Area, type: "ppm" | "png" = "ppm") {
   return run(["grim", "-t", type, "-s", String(scale), "-g", `${area.x},${area.y} ${area.width}x${area.height}`, "-"])
 }
 
+const TILE = 160
+
+/**
+ * Turns dark areas of a picture (PPM) light, in place. Reading needs dark letters on a light ground, and one window
+ * often has both a dark sidebar and a light page. With this and the method above, a page of fields, buttons and
+ * text went from 65 to 145 words right of 148.
+ */
+export function darkOnLight(picture: Buffer) {
+  const head = picture.toString("latin1", 0, 40).match(/^P6\s+(\d+)\s+(\d+)\s+255\s/)
+  if (!head) return picture
+  const [width, height, start] = [Number(head[1]), Number(head[2]), head[0].length]
+  for (let top = 0; top < height; top += TILE)
+    for (let left = 0; left < width; left += TILE) {
+      const [right, bottom] = [Math.min(width, left + TILE), Math.min(height, top + TILE)]
+      const at = (x: number, y: number) => start + (y * width + x) * 3
+      let dark = 0
+      for (let y = top; y < bottom; y++)
+        for (let i = at(left, y); i < at(right, y); i += 3)
+          if (picture[i]! + picture[i + 1]! + picture[i + 2]! < 384) dark++
+      if (dark * 2 < (right - left) * (bottom - top)) continue
+      for (let y = top; y < bottom; y++) for (let i = at(left, y); i < at(right, y); i++) picture[i] = 255 - picture[i]!
+    }
+  return picture
+}
+
 // The border of a button or field, read as a letter. What is on either side of it belongs to different things.
-const EDGE = /^[|[\]¦‖]+$/
+const EDGE = /^[|[\]{}¦‖]/
 
 /** Tesseract's table of words as phrases: words on one line that sit close together. */
 export function parseLines(table: string, area: Pointer.Area): Line[] {
@@ -220,7 +294,7 @@ export function parseLines(table: string, area: Pointer.Area): Line[] {
   })
   const phrases = words.reduce<Word[]>((list, word) => {
     const last = list.at(-1)
-    const near = last && !EDGE.test(last.text) && !EDGE.test(word.text) && last.line === word.line && word.left - last.right < Math.max(8, (last.bottom - last.top) * 0.9)
+    const near = last && !/[|[\]{}¦‖]$/.test(last.text) && !EDGE.test(word.text) && last.line === word.line && word.left - last.right < Math.max(8, (last.bottom - last.top) * 0.9)
     if (!near) return [...list, word]
     list[list.length - 1] = {
       ...last,
@@ -237,7 +311,7 @@ export function parseLines(table: string, area: Pointer.Area): Line[] {
     .toSorted((a, b) => (Math.abs(a.top - b.top) > 6 ? a.top - b.top : a.left - b.left))
     .map((item, index) => ({
       n: index + 1,
-      text: item.text.replace(/^[|[\]]+\s*|\s*[|[\]]+$/g, ""),
+      text: item.text.replace(/^[|[\]{}¦‖]+\s*|\s*[|[\]{}¦‖]+$/g, ""),
       area: {
         x: Math.round(area.x + item.left),
         y: Math.round(area.y + item.top),
@@ -310,7 +384,7 @@ export async function wait(signal?: AbortSignal, limit = 20_000) {
   while (state.still < needed) {
     if (signal?.aborted) return false
     if (Date.now() > end) return false
-    await Bun.sleep(120)
+    await sleep(120)
     const next = await position()
     if (next !== state.at) needed = 12
     state.still = next === state.at ? state.still + 1 : 0
@@ -328,11 +402,11 @@ async function languageArgs() {
   if (listed.includes("eng")) return ["-l", "eng"]
   const dir = path.join(Global.Path.cache, "desktop")
   const file = path.join(dir, "eng.traineddata")
-  if (!(await Bun.file(file).exists())) {
+  if (!existsSync(file)) {
     const response = await fetch(LANGUAGE.url, { signal: AbortSignal.timeout(60_000) })
     if (!response.ok) throw new Error(`Couldn't download the English reading data (${response.status})`)
     const data = Buffer.from(await response.arrayBuffer())
-    if (new Bun.CryptoHasher("sha256").update(data).digest("hex") !== LANGUAGE.sha256)
+    if (Hash.sha256(data) !== LANGUAGE.sha256)
       throw new Error("The English reading data didn't match its checksum, so it wasn't used")
     await fs.mkdir(dir, { recursive: true })
     await fs.writeFile(`${file}.${process.pid}`, data)
@@ -346,7 +420,7 @@ async function until<T>(look: () => Promise<T | undefined>, limit: number) {
   while (Date.now() < end) {
     const found = await look()
     if (found) return found
-    await Bun.sleep(100)
+    await sleep(100)
   }
   return undefined
 }

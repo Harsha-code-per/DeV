@@ -5,7 +5,7 @@ How to work:
 2. "read" gives the text in a window as numbered items. Click an item by its number (`target`). Nothing to read where you need to click, such as an empty field? Give `x` and `y`, measured from the window's top left corner, working it out from the items near it.
 3. Every click, typing, key and scroll answers with what the window shows afterwards. Check it did what you meant before the next step. Numbers change each time, so always use the newest ones.
 
-To fill a field, use "type" with the field's `target` or `x` and `y`: it clicks there, then types. Set `clear` to replace what is there and `enter` to press Enter after.
+To fill a field, use "type" with the field's `target` or `x` and `y`: it clicks there, then types. Set `clear` to replace what is there, always when typing into a field a second time, and `enter` to press Enter after.
 
 Prefer another tool when it does the job directly: shell for commands and files, webfetch to read a public page, browser tools if you have them.
 

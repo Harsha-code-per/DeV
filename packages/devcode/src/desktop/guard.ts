@@ -6,10 +6,15 @@ import type { Desktop } from "."
 
 // Password managers and system password prompts: never read, clicked or typed into.
 const PRIVATE = /bitwarden|1password|keepass|proton[ .-]?pass|enpass|lastpass|dashlane|seahorse|polkit|pinentry|gcr-prompter|kwallet/i
-// Typing into a terminal would run commands without the shell tool's checks.
-// ponytail: a terminal inside an editor can't be told apart by its window; its Enter still asks when the editor is named here.
+// Typing into a terminal would run commands without the shell tool's checks, and a click there could answer another
+// DeV's question.
+// ponytail: a terminal inside an editor can't be told apart by its window, unless this DeV runs in it.
 const TERMINAL =
   /^(foot|footclient|kitty|alacritty|ghostty|xterm|urxvt|konsole|tilix|terminator|ptyxis|warp|rio|st)$|terminal|wezterm|ghostty/i
+// DeV's own app, where the person agrees to things.
+const DEV = /^(DeV( Dev| Beta)?|io\.github\.harsha-code-per\.dev.*)$/
+/** The name of the assistant's own window, which is how it is told apart from other pages in the same browser. */
+export const WINDOW = "DeV Assistant"
 // Places where Enter sends what was typed.
 const TALK =
   /whatsapp|telegram|slack|discord|signal|teams|messenger|messages|gmail|outlook|thunderbird|\bmail\b|instagram|linkedin|twitter|\/ x\b|facebook|reddit|zulip|element|mastodon|bluesky|chat\b/i
@@ -23,12 +28,33 @@ export type Action =
   | { kind: "key"; key: string }
 
 /** Why this window is off limits altogether, or nothing. */
-export function refusal(window: Pick<Desktop.Window, "app" | "title">, action?: Action) {
+export function refusal(window: Pick<Desktop.Window, "app" | "title"> & { own?: boolean }, action?: Action) {
   if (PRIVATE.test(window.app) || PRIVATE.test(window.title.split(/ [-–—] /).at(-1) ?? ""))
     return "It holds passwords, so DeV never reads or uses it. Ask the person to do this part."
-  if (action && action.kind !== "click" && TERMINAL.test(window.app))
+  if (action && asks(window))
+    return "DeV's own questions are shown there, and only the person answers those."
+  if (action && TERMINAL.test(window.app))
     return "It is a terminal. Run commands with the shell tool instead, which checks them first."
   return undefined
+}
+
+/** Whether DeV puts its questions to the person in this window. */
+export function asks(window: Pick<Desktop.Window, "app" | "title"> & { own?: boolean }) {
+  return window.own === true || DEV.test(window.app) || window.title.startsWith(WINDOW)
+}
+
+/** DeV's own window over this point, which would take a click meant for the one below. */
+export function covering(windows: Desktop.Window[], point: { x: number; y: number }) {
+  return windows.find(
+    ({ area, ...window }) =>
+      window.floating &&
+      window.visible &&
+      asks(window) &&
+      point.x >= area.x &&
+      point.y >= area.y &&
+      point.x <= area.x + area.width &&
+      point.y <= area.y + area.height,
+  )
 }
 
 /** What makes an action one the person must agree to first, or nothing. */

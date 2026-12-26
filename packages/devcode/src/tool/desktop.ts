@@ -1,5 +1,6 @@
 import fs from "fs/promises"
 import path from "path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { Effect, Schema } from "effect"
 import { Global } from "@dev-ai/core/global"
 import { Desktop } from "@/desktop"
@@ -102,6 +103,8 @@ export const DesktopTool = Tool.define(
         // A window that moved since it was read takes its items with it.
         const at = point && { x: point.x + window.area.x - found.area.x, y: point.y + window.area.y - found.area.y }
         const place = at && params.target !== undefined ? yield* Effect.promise(() => locate(last!, params.target!, window)) : at
+        if (place && Guard.covering(yield* Effect.promise(() => Desktop.windows()), place))
+          throw new Error("DeV's own window is over that spot. Scroll so that it moves, or ask the person to do this step.")
         if (ctx.abort.aborted) throw new Error("Stopped")
         yield* Effect.promise(() => perform(params, window, place))
         yield* Effect.promise(() => log(ctx.sessionID, params.action, `${label} in ${window.title}`))
@@ -109,17 +112,22 @@ export const DesktopTool = Tool.define(
         // A click can close the window or open another; what is in front then is what matters.
         const list = yield* Effect.promise(() => Desktop.windows())
         const now = list.find((item) => item.focused) ?? list.find((item) => item.id === window.id)
-        const done = { click: "Clicked", type: "Typed", key: `Pressed ${params.key}`, scroll: "Scrolled" }[params.action]
+        const pressed = action?.kind === "click" && action.texts[0] ? ` "${action.texts[0].slice(0, 40)}"` : ""
+        const verb = { click: `Clicked${pressed}`, type: "Typed", key: `Pressed ${params.key}`, scroll: "Scrolled" }[params.action]
+        const done = `${verb} in ${Guard.name(window)}`
         if (!now || Guard.refusal(now)) return { title: done, output: `${done}. The window closed or can't be read.`, metadata: {} }
-        return yield* show(ctx, now, action?.kind === "click" && action.texts[0] ? `${done} ${action.texts[0]}` : done)
+        return yield* show(ctx, now, done)
       }),
   }),
 )
 
 const show = Effect.fnUntraced(function* (ctx: Tool.Context, window: Desktop.Window, title: string, image = false) {
-  const reading = yield* Effect.promise(async () =>
-    Desktop.read(window.focused && window.visible ? window : await Desktop.focus(window)),
-  )
+  const reading = yield* Effect.promise(async () => {
+    const read = await Desktop.read(window.focused && window.visible ? window : await Desktop.focus(window))
+    // DeV's own window can lie over this one; its words are not this window's.
+    const list = (await Desktop.windows()).filter((item) => item.id !== window.id)
+    return { ...read, lines: read.lines.filter((line) => !Guard.covering(list, Desktop.center(line.area))) }
+  })
   readings.set(ctx.sessionID, reading)
   const { area } = reading.window
   const lines = reading.lines
@@ -247,7 +255,7 @@ async function perform(params: Params, window: Desktop.Window, at: { x: number; 
   if (params.action === "click") return Desktop.click(at!, { button: params.button, clicks: params.double ? 2 : 1 })
   if (at) {
     await Desktop.click(at)
-    await Bun.sleep(150)
+    await sleep(150)
   }
   if (params.clear) {
     await Desktop.press("ctrl+a")
