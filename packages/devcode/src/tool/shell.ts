@@ -1,5 +1,5 @@
 import { commandRisk, statedLimit } from "@dev-ai/core/command-risk"
-import { Effect, Stream } from "effect"
+import { Effect, Exit, Fiber, Scope, Stream } from "effect"
 import os from "os"
 import { createWriteStream } from "node:fs"
 import * as Tool from "./tool"
@@ -445,6 +445,8 @@ export const ShellTool = Tool.define(
         cwd: string
         env: NodeJS.ProcessEnv
         timeout: number
+        /** Runs once the command has ended, however it ended. */
+        onEnd: Effect.Effect<void>
       },
       ctx: Tool.Context,
     ) {
@@ -457,7 +459,9 @@ export const ShellTool = Tool.define(
       let file = ""
       let sink: ReturnType<typeof createWriteStream> | undefined
       let cut = false
-      let expired = false
+      let job: ReturnType<typeof ShellJobs.adopt> | undefined
+      let total = 0
+      const started = Date.now()
       let aborted = false
 
       const closeSink = Effect.fnUntraced(function* () {
@@ -491,14 +495,25 @@ export const ShellTool = Tool.define(
         },
       })
 
-      const code: number | null = yield* Effect.scoped(
+      // A scope of its own, because a command that moves to the background outlives this call.
+      const scope = yield* Scope.make()
+      const finish = Effect.fnUntraced(function* (exit: Exit.Exit<unknown, unknown>) {
+        yield* Scope.close(scope, exit)
+        yield* input.onEnd
+      })
+      const code: number | null = yield* Scope.provide(scope)(
         Effect.gen(function* () {
           yield* Effect.addFinalizer(closeSink)
           const handle = yield* spawner.spawn(cmd(input.shell, input.sandboxed ?? input.command, input.cwd, input.env))
 
-          yield* Effect.forkScoped(
+          const reading = yield* Effect.forkScoped(
             Stream.runForEach(Stream.decodeText(handle.all), (chunk) => {
               const size = Buffer.byteLength(chunk, "utf-8")
+              total += size
+              if (job) {
+                sink?.write(chunk)
+                return Effect.void
+              }
               list.push({ text: chunk, size })
               used += size
               while (used > keep && list.length > 1) {
@@ -563,22 +578,50 @@ export const ShellTool = Tool.define(
             yield* handle.kill({ forceKillAfter: "3 seconds" }).pipe(Effect.orDie)
           }
           if (exit.kind === "timeout") {
-            expired = true
-            yield* handle.kill({ forceKillAfter: "3 seconds" }).pipe(Effect.orDie)
+            // Killing a build or an image pull part-way loses the work, so it carries on as a background job,
+            // still writing everything it prints to one file.
+            if (!file) {
+              const text = full
+              const next = yield* trunc.write(text)
+              if (!file) {
+                sink = createWriteStream(next, { flags: "a" })
+                sink.write(full.slice(text.length))
+                file = next
+                full = ""
+              }
+            }
+            job = ShellJobs.adopt({
+              pid: handle.pid,
+              label: input.command,
+              log: file,
+              read: total,
+              started,
+              exit: Effect.runPromise(
+                handle.exitCode.pipe(
+                  Effect.map((code): number | null => code),
+                  Effect.catchCause(() => Effect.succeed(null)),
+                  // What it printed last may still be on its way; something it left running can hold the output open.
+                  Effect.tap(() => Fiber.await(reading).pipe(Effect.timeoutOption("2 seconds"))),
+                  Effect.tap(() => finish(Exit.void)),
+                ),
+              ),
+            })
           }
 
           return exit.kind === "exit" ? exit.code : null
         }),
-      ).pipe(Effect.orDie)
+      ).pipe(
+        Effect.onExit((exit) => (job ? Effect.void : finish(exit))),
+        Effect.orDie,
+      )
 
       const meta: string[] = []
-      if (expired) {
+      if (job)
         meta.push(
-          `shell tool terminated command after exceeding timeout ${input.timeout} ms. If this command is expected to take longer and is not waiting for interactive input, retry with a larger timeout value in milliseconds.`,
+          `Still running after ${input.timeout} ms, so it moved to the background as ${job.id} (process ${job.pid}); above is what it printed so far. Don't start it again. If you need its result, use shell_job { id: "${job.id}", action: "output", wait: 300 }; until then, do work that doesn't depend on it. Use action "stop" if it is stuck or no longer needed.`,
         )
-      }
       if (aborted) meta.push("User aborted the command")
-      if (input.sandboxed && code !== 0 && !expired && !aborted)
+      if (input.sandboxed && code !== 0 && !job && !aborted)
         meta.push(
           "This command ran in DeV's sandbox: it can write only to the project and temp folders, cannot read credentials, and reaches only package registries and git hosts. If it failed because of that, run it again with dangerouslyDisableSandbox: true; the user is asked to approve it.",
         )
@@ -704,9 +747,10 @@ export const ShellTool = Tool.define(
                   cwd,
                   env,
                   timeout,
+                  onEnd: sandboxed ? Effect.promise(() => Sandbox.cleanup()) : Effect.void,
                 },
                 ctx,
-              ).pipe(Effect.ensuring(sandboxed ? Effect.promise(() => Sandbox.cleanup()) : Effect.void))
+              )
             }),
         }
       })

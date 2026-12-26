@@ -15,7 +15,7 @@ export type Limits = {
 export function parameterSchema() {
   return Schema.Struct({
     command: Schema.String.annotate({ description: "The command to execute" }),
-    timeout: Schema.optional(PositiveInt).annotate({ description: "Optional timeout in milliseconds" }),
+    timeout: Schema.optional(PositiveInt).annotate({ description: "How long to wait for the command, in milliseconds, before it moves to the background" }),
     workdir: Schema.optional(Schema.String).annotate({
       description: `The working directory to run the command in. Defaults to the current directory. Use this instead of 'cd' commands.`,
     }),
@@ -87,7 +87,7 @@ function chainGuidance(name: string) {
 function bashCommandSection(chain: string, limits: Limits, defaultTimeoutMs: number) {
   return `Usage notes:
   - Quote paths that contain spaces: rm "path with spaces/file.txt". Before creating files or folders, check the parent exists with \`ls\`.
-  - Commands time out after ${defaultTimeoutMs}ms unless you set \`timeout\`.
+  - A command still running after ${defaultTimeoutMs}ms (or your \`timeout\`) moves to the background and keeps going; follow it with shell_job.
   - Output over ${limits.maxLines} lines or ${limits.maxBytes} bytes is cut and saved in full to a file; read parts of it with Read or Grep instead of piping through \`head\` or \`tail\`.
   - Use the dedicated tools instead of shell commands for files: Glob (not find or ls), Grep (not grep or rg), Read (not cat/head/tail), Edit (not sed/awk), Write (not echo > or heredocs). Reply in text, not with echo.
   - Independent commands: several bash calls in one message, so they run in parallel. ${chain} Use ';' only when later commands should run even if earlier ones fail. Don't separate commands with newlines.`
@@ -120,7 +120,7 @@ Before executing the command, please follow these steps:
 
 Usage notes:
   - The command argument is required.
-  - You can specify an optional timeout in milliseconds. If not specified, commands will time out after ${defaultTimeoutMs}ms.
+  - You can specify an optional timeout in milliseconds. If not specified, it is ${defaultTimeoutMs}ms. A command still running then moves to the background and keeps going; follow it with shell_job.
   - If the output exceeds ${limits.maxLines} lines or ${limits.maxBytes} bytes, it will be truncated and the full output will be written to a file. You can use Read with offset/limit to read specific sections or Grep to search the full content. Do NOT use \`Select-Object -First\`, \`Select-Object -Last\`, or other truncation commands to limit output; the full output will already be captured to a file for more precise searching.
 
   - Avoid using Shell with PowerShell file/content cmdlets unless explicitly instructed or when these cmdlets are truly necessary for the task. Instead, always prefer using the dedicated tools for these commands:
@@ -169,7 +169,7 @@ Before executing the command, please follow these steps:
 
 Usage notes:
   - The command argument is required.
-  - You can specify an optional timeout in milliseconds. If not specified, commands will time out after ${defaultTimeoutMs}ms.
+  - You can specify an optional timeout in milliseconds. If not specified, it is ${defaultTimeoutMs}ms. A command still running then moves to the background and keeps going; follow it with shell_job.
   - If the output exceeds ${limits.maxLines} lines or ${limits.maxBytes} bytes, it will be truncated and the full output will be written to a file. You can use Read with offset/limit to read specific sections or Grep to search the full content. Do NOT use \`more\` or other pagination commands to limit output; the full output will already be captured to a file for more precise searching.
 
   - Avoid using Shell with cmd.exe file/content commands unless explicitly instructed or when these commands are truly necessary for the task. Instead, always prefer using the dedicated tools for these commands:

@@ -1,7 +1,7 @@
 // Shell commands running in the background (dev servers, watchers, long builds). Each one writes to a
 // log file; shell_job reads what is new since the last read, or stops the command. They live as long
 // as this DeV process and are stopped when it exits.
-import { spawn, type ChildProcess } from "child_process"
+import { spawn } from "child_process"
 import fs from "fs"
 import path from "path"
 import { TRUNCATION_DIR } from "../truncation-dir"
@@ -10,7 +10,8 @@ type Job = {
   id: string
   command: string
   log: string
-  child: ChildProcess
+  pid?: number
+  kill: (name: NodeJS.Signals) => void
   started: number
   read: number
   exit?: number | null
@@ -53,7 +54,8 @@ export function start(input: {
     id,
     command: input.label,
     log,
-    child,
+    pid: child.pid,
+    kill: (name) => void child.kill(name),
     started: Date.now(),
     read: 0,
     done: new Promise((resolve) => {
@@ -72,6 +74,42 @@ export function start(input: {
   }
   jobs.set(id, job)
   return { id, log, pid: child.pid }
+}
+
+/**
+ * Takes over a command that is already running, writing to `log`, of which the first `read` bytes were already
+ * shown. `exit` settles when it ends.
+ */
+export function adopt(input: { pid: number; label: string; log: string; read: number; started: number; exit: Promise<number | null> }) {
+  const id = `job${next++}`
+  const job: Job = {
+    id,
+    command: input.label,
+    log: input.log,
+    pid: input.pid,
+    kill: (name) => void process.kill(input.pid, name),
+    started: input.started,
+    read: input.read,
+    done: input.exit.then((code) => void (job.exit = code)),
+  }
+  jobs.set(id, job)
+  return { id, log: input.log, pid: input.pid }
+}
+
+/** Resolves when the job ends or after `ms`, whichever is first. */
+export function wait(id: string, ms: number, signal?: AbortSignal) {
+  const job = jobs.get(id)
+  if (!job || job.exit !== undefined || signal?.aborted) return Promise.resolve()
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, ms)
+    signal?.addEventListener("abort", finish, { once: true })
+    void job.done.then(finish)
+  })
 }
 
 /** What the job printed since the last read (at most the last `max` bytes of it), and whether it still runs. */
@@ -115,8 +153,8 @@ function status(job: Job) {
 }
 
 function signal(job: Job, name: NodeJS.Signals) {
-  const pid = job.child.pid
-  if (process.platform === "win32" || !pid) return void job.child.kill(name)
+  const pid = job.pid
+  if (process.platform === "win32" || !pid) return job.kill(name)
   // The sandbox starts the command in a session of its own, outside the job's process group, so
   // every process descended from the job is signalled by PID, deepest first.
   for (const each of [...descendants(pid).reverse(), pid]) {

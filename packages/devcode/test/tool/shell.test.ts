@@ -1,3 +1,4 @@
+import { ShellJobs } from "../../src/tool/shell/jobs"
 import { PermissionV1 } from "@dev-ai/core/v1/permission"
 import { describe, expect } from "bun:test"
 import { LayerNode } from "@dev-ai/core/effect/layer-node"
@@ -1083,17 +1084,40 @@ describe("tool.shell abort", () => {
   )
 
   it.live(
-    "terminates command on timeout",
+    "a command still running at its timeout carries on in the background, with all its output",
     () =>
       runIn(
         projectRoot,
         Effect.gen(function* () {
           const result = yield* run({
-            command: `sleep 60`,
+            command: `echo early; sleep 1.5; echo late; exit 3`,
             timeout: 500,
           })
-          expect(result.output).toContain("shell tool terminated command after exceeding timeout")
-          expect(result.output).toContain("retry with a larger timeout value in milliseconds")
+          expect(result.output).toContain("early")
+          expect(result.output).not.toContain("late")
+          expect(result.output).toContain("moved to the background")
+          const id = /job\d+/.exec(result.output)![0]
+          expect(ShellJobs.output(id)?.running).toBe(true)
+          yield* Effect.promise(() => ShellJobs.wait(id, 10_000))
+          const read = ShellJobs.output(id)!
+          expect(read.state).toBe("exited with code 3")
+          // Only what is new: the early output was already in the result.
+          expect(read.text.trim()).toBe("late")
+        }),
+      ),
+    15_000,
+  )
+
+  it.live(
+    "a command that moved to the background can be stopped",
+    () =>
+      runIn(
+        projectRoot,
+        Effect.gen(function* () {
+          const result = yield* run({ command: `sleep 60`, timeout: 300 })
+          const id = /job\d+/.exec(result.output)![0]
+          const stopped = yield* Effect.promise(() => ShellJobs.stop(id))
+          expect(stopped?.running).toBe(false)
         }),
       ),
     15_000,
@@ -1106,14 +1130,15 @@ describe("tool.shell abort", () => {
         projectRoot,
         Effect.gen(function* () {
           const tool = yield* initShell()
-          expect(tool.description).toContain("time out after 500ms")
+          expect(tool.description).toContain("500ms")
           const result = yield* tool.execute(
             {
               command: `sleep 60`,
             },
             ctx,
           )
-          expect(result.output).toContain("exceeding timeout 500 ms")
+          expect(result.output).toContain("Still running after 500 ms")
+          yield* Effect.promise(() => ShellJobs.stop(/job\d+/.exec(result.output)![0]))
         }),
       ).pipe(Effect.provide(RuntimeFlags.layer({ bashDefaultTimeoutMs: 500 }))),
     15_000,
