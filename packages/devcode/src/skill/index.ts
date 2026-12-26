@@ -173,7 +173,8 @@ const add = Effect.fnUntraced(function* (
       : `${plugin.name}:${path.basename(path.dirname(match))}`
 
   if (state.skills[name]) {
-    yield* Effect.logWarning("duplicate skill name", {
+    // Normal when several folders hold the same skills, so it is only worth a line when debugging.
+    yield* Effect.logDebug("duplicate skill name", {
       name,
       existing: state.skills[name].location,
       duplicate: match,
@@ -279,6 +280,8 @@ const scan = Effect.fnUntraced(function* (
   )
 
   for (const match of matches) {
+    // Skills someone deleted, which some tools keep for a while.
+    if (path.relative(root, match).split(path.sep).includes(".trash")) continue
     state.matches.add(match)
     state.dirs.add(path.dirname(match))
   }
