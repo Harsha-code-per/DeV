@@ -45,7 +45,15 @@ const MODEL = {
 // still shows the live text because it is about four times faster.
 const ACCURATE = {
   name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
-  sha256: "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
+  // One fixed revision, which can't change. The release archive of the same model was replaced in December 2026,
+  // and every install then failed its checksum.
+  url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/c71fb9dd741f3f98f5149db796c59affd29341f3",
+  files: {
+    "encoder.int8.onnx": "928beda4b0aeebed5f577a60d7047a798228073fc3d32782ed3e7526f5760353",
+    "decoder.int8.onnx": "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41",
+    "joiner.int8.onnx": "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428",
+    "tokens.txt": "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d",
+  },
 }
 const RATE = 16000
 
@@ -53,7 +61,7 @@ const root = path.join(Global.Path.cache, "voice")
 const engineDir = path.join(root, `sherpa-onnx-${ENGINE_VERSION}`)
 const modelDir = path.join(root, MODEL.name)
 const accurateDir = path.join(root, ACCURATE.name)
-const accurateFiles = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"]
+const accurateFiles = Object.keys(ACCURATE.files)
 const exe = path.join(engineDir, "bin", process.platform === "win32" ? "sherpa-onnx-offline.exe" : "sherpa-onnx-offline")
 // The engine's C library, which live transcription loads once and keeps in memory.
 const library =
@@ -84,7 +92,7 @@ export async function removeAccurate() {
 
 /**
  * Downloads the engine (~25 MB) and the light English model (~100 MB) once, and with `accurate` the accurate model
- * (~460 MB), checking each archive's SHA-256.
+ * (~660 MB), checking the SHA-256 of each download.
  */
 export async function installLocal(progress: (text: string) => void, accurate = false) {
   const engine = ENGINES[`${process.platform}-${process.arch}`]
@@ -136,23 +144,57 @@ export async function installLocal(progress: (text: string) => void, accurate = 
     })
   }
   if (accurate && !(await accurateInstalled())) {
-    await installArchive({
-      url: `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${ACCURATE.name}.tar.bz2`,
-      sha256: ACCURATE.sha256,
-      label: "accurate English speech model",
-      progress,
-      keep: async (extracted, target) => {
-        await fs.mkdir(target, { recursive: true })
-        await Promise.all(
-          accurateFiles.map((file) => fs.copyFile(path.join(extracted, ACCURATE.name, file), path.join(target, file))),
-        )
-      },
-      target: accurateDir,
-    })
+    await fs.mkdir(root, { recursive: true })
+    const work = await fs.mkdtemp(path.join(root, ".download-"))
+    try {
+      for (const [file, sha256] of Object.entries(ACCURATE.files))
+        await download({
+          url: `${ACCURATE.url}/${file}`,
+          sha256,
+          label: "accurate English speech model",
+          progress,
+          file: path.join(work, file),
+        })
+      await Bun.write(path.join(work, ".ready"), "")
+      await fs.rm(accurateDir, { recursive: true, force: true })
+      await fs.rename(work, accurateDir)
+    } finally {
+      await fs.rm(work, { recursive: true, force: true })
+    }
     // The loaded worker started without it; the next recording starts one that has it.
     live?.worker.terminate()
     live = undefined
   }
+}
+
+async function download(input: {
+  url: string
+  sha256: string
+  label: string
+  file: string
+  progress: (text: string) => void
+}) {
+  const response = await fetch(input.url)
+  if (!response.ok || !response.body) throw new Error(`Could not download the ${input.label} (${response.status})`)
+  const total = Number(response.headers.get("content-length")) || 0
+  const writer = Bun.file(input.file).writer()
+  const hasher = new Bun.CryptoHasher("sha256")
+  let received = 0
+  let shown = -1
+  const reader = response.body.getReader()
+  for (let next = await reader.read(); !next.done; next = await reader.read()) {
+    const chunk = next.value
+    writer.write(chunk)
+    hasher.update(chunk)
+    received += chunk.byteLength
+    const percent = total ? Math.floor((received / total) * 100) : 0
+    if (percent !== shown) {
+      shown = percent
+      input.progress(`Downloading the ${input.label}… ${total ? `${percent}%` : `${(received / 1e6).toFixed(0)} MB`}`)
+    }
+  }
+  await writer.end()
+  if (hasher.digest("hex") !== input.sha256) throw new Error(`The ${input.label} download failed its checksum`)
 }
 
 async function installArchive(input: {
@@ -166,28 +208,8 @@ async function installArchive(input: {
   await fs.mkdir(root, { recursive: true })
   const work = await fs.mkdtemp(path.join(root, ".download-"))
   try {
-    const response = await fetch(input.url)
-    if (!response.ok || !response.body) throw new Error(`Could not download the ${input.label} (${response.status})`)
-    const total = Number(response.headers.get("content-length")) || 0
     const archive = path.join(work, "archive.tar.bz2")
-    const writer = Bun.file(archive).writer()
-    const hasher = new Bun.CryptoHasher("sha256")
-    let received = 0
-    let shown = -1
-    const reader = response.body.getReader()
-    for (let next = await reader.read(); !next.done; next = await reader.read()) {
-      const chunk = next.value
-      writer.write(chunk)
-      hasher.update(chunk)
-      received += chunk.byteLength
-      const percent = total ? Math.floor((received / total) * 100) : 0
-      if (percent !== shown) {
-        shown = percent
-        input.progress(`Downloading the ${input.label}… ${total ? `${percent}%` : `${(received / 1e6).toFixed(0)} MB`}`)
-      }
-    }
-    await writer.end()
-    if (hasher.digest("hex") !== input.sha256) throw new Error(`The ${input.label} download failed its checksum`)
+    await download({ ...input, file: archive })
     input.progress(`Unpacking the ${input.label}…`)
     const extracted = path.join(work, "files")
     await fs.mkdir(extracted)
