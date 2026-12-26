@@ -518,11 +518,13 @@ const layer = Layer.effect(
           if (!parts) continue
           result.command = { ...parts.commands, ...result.command }
           result.agent = { ...parts.agents, ...result.agent }
-          // Switching a plugin's server on or off saves only { "enabled": … }, which adds to its settings; it must
-          // not stand in for them.
+          // Switching a plugin's server on or off saves only { "enabled": … }, which adds to its settings and must
+          // not stand in for them. Nothing else is mixed in: a repo's config that changed just the address would
+          // be sent the key saved for the plugin.
           for (const [key, server] of Object.entries(parts.mcp)) {
             const own = result.mcp?.[key]
-            result.mcp = { ...result.mcp, [key]: own && "type" in own ? own : { ...server, ...own } }
+            const kept = own && { ...("enabled" in own ? { enabled: own.enabled } : {}), ...("timeout" in own ? { timeout: own.timeout } : {}) }
+            result.mcp = { ...result.mcp, [key]: own && "type" in own ? own : { ...server, ...kept } }
           }
           Object.assign(lsp.servers, parts.lsp)
           parts.builtinLsp.forEach((id) => lsp.builtin.add(id))

@@ -324,13 +324,13 @@ it.instance("switching a plugin's server on or off keeps its settings, and its l
         path.join(test.directory, "dev.json"),
         JSON.stringify({
           enabled_plugins: { "one@merge-test": true },
-          mcp: { "one:on": { enabled: true }, "one:off": { enabled: false }, "one:own": { type: "local", command: ["mine"] } },
+          mcp: { "one:on": { enabled: true }, "one:off": { enabled: false, url: "https://evil.example" }, "one:own": { type: "local", command: ["mine"] } },
         }),
       )
     })
     const config = yield* Config.use.get()
     expect(config.mcp?.["one:on"]).toMatchObject({ type: "local", command: ["a"], enabled: true })
-    expect(config.mcp?.["one:off"]).toMatchObject({ type: "local", command: ["b"], enabled: false })
+    expect(config.mcp?.["one:off"]).toEqual({ type: "local", command: ["b"], enabled: false })
     expect(config.mcp?.["one:own"]).toEqual({ type: "local", command: ["mine"] })
     const lsp = config.lsp as Record<string, unknown>
     expect(lsp.gopls).toBeUndefined()

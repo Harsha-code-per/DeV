@@ -205,6 +205,7 @@ describe("plugin marketplaces", () => {
         plugins: [
           { name: "documents", source: "./", strict: false, skills: ["./skills/docx", "./skills/pdf"] },
           { name: "bare", source: "./bare" },
+          { name: "up", source: "./up", version: ".." },
           { name: "sneaky", source: { source: "url", url: `file://${market}`, ref: "--upload-pack=touch /tmp/x" } },
           { name: "nested", source: { source: "url", url: `file://${path.join(dir, "nested")}` } },
           {
@@ -223,6 +224,9 @@ describe("plugin marketplaces", () => {
         ],
       }),
     )
+    await write(path.join(market, "up", "SKILL.md"), "---\nname: up\ndescription: d\n---\n")
+    await fs.symlink("..", path.join(market, "up", "loop"))
+    await fs.symlink(os.homedir(), path.join(market, "up", "out"))
     const nested = path.join(dir, "nested")
     await write(path.join(nested, "packages", "it", ".claude-plugin", "plugin.json"), JSON.stringify({ name: "nested" }))
     await write(path.join(nested, "packages", "it", "commands", "go.md"), "---\ndescription: d\n---\nGo\n")
@@ -238,6 +242,11 @@ describe("plugin marketplaces", () => {
     expect((await Marketplace.install("documents@described", "project", project)).contents.skills).toBe(2)
     // Its folder is inside the repo rather than at the top.
     expect((await Marketplace.install("nested@described", "project", project)).contents.commands).toBe(1)
+    // A version of ".." would be the folder that holds every other plugin; links in circles or outside are left out.
+    const up = await Marketplace.install("up@described", "project", project)
+    expect(up.version).toBe("unknown")
+    expect((await fs.readdir(up.installPath)).toSorted()).toEqual([".dev-plugin", "SKILL.md"])
+    expect((await fs.readdir(path.join(up.installPath, "..", ".."))).toSorted()).toEqual(["documents", "nested", "up"])
     await expect(Marketplace.install("bare@described", "project", project)).rejects.toThrow("nothing DeV can use")
     await expect(Marketplace.install("sneaky@described", "project", project)).rejects.toThrow("invalid version")
   })

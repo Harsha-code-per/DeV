@@ -70,6 +70,8 @@ const NAME = /^[a-zA-Z0-9][\w.-]*$/
 
 const REFRESH_MS = 12 * 60 * 60_000
 const REFRESH_WAIT_MS = 10_000
+// Folders inside a plugin; only links that lead round in a circle go deeper.
+const MAX_DEPTH = 24
 // What a marketplace's entry may say about a plugin, for plugins whose own folder doesn't say it.
 const ENTRY_FIELDS = ["version", "strict", "skills", "commands", "agents", "hooks", "mcpServers", "lspServers"]
 // Language servers DeV can fetch and run itself, by the program a plugin would start.
@@ -267,23 +269,27 @@ export async function install(id: string, scope: Scope, project: string) {
   const fetched = await fetchPlugin(entry, market)
   try {
     const manifest = mergeEntry(entry, await readPluginManifest(fetched.dir))
-    const version = String(manifest?.version ?? entry.version ?? fetched.sha?.slice(0, 12) ?? "unknown").replace(
-      /[^\w.+-]/g,
-      "-",
-    )
+    // It names a folder, so "..", which would be the folder of every other plugin, can't be one.
+    const version = String(manifest?.version ?? entry.version ?? fetched.sha?.slice(0, 12) ?? "unknown")
+      .replace(/[^\w.+-]/g, "-")
+      .replace(/^\.+/, "")
+      .replace(/^$/, "unknown")
     const installPath = path.join(root(), "cache", entry.marketplace, entry.name, version)
     await fs.rm(installPath, { recursive: true, force: true })
     await fs.mkdir(path.dirname(installPath), { recursive: true })
     // Links are copied as the files they point at: the folder they point into is deleted afterwards. One that
-    // leads nowhere, or out of the plugin's own repo, is left out.
+    // leads nowhere, out of the plugin's own repo, or round in a circle is left out.
     const home = await fs.realpath(fetched.root)
     await fs.cp(fetched.dir, installPath, {
       recursive: true,
       dereference: true,
       filter: async (from) => {
         if (path.basename(from) === ".git") return false
+        if (path.relative(fetched.dir, from).split(path.sep).length > MAX_DEPTH) return false
         const real = await fs.realpath(from).catch(() => undefined)
-        return real !== undefined && (real === home || real.startsWith(home + path.sep))
+        const folder = await fs.realpath(path.dirname(from)).catch(() => "")
+        if (real === undefined || folder === real || folder.startsWith(real + path.sep)) return false
+        return real === home || real.startsWith(home + path.sep)
       },
     })
     if (manifest) await writeJson(path.join(installPath, MANIFEST_DIRS[0]!, "plugin.json"), manifest)
