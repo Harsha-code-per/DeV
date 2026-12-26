@@ -1,6 +1,6 @@
 name: bench
 
-# Every week: the released DeV Code works through bench/tasks on free models, the way a new user
+# Every week the released DeV Code (or, started by hand, the branch it is started on) works through bench/tasks on free models, the way a new user
 # would run it. bench/baseline.json holds the expected score and how far below it one run may fall;
 # a run below that goes red, and release.yml refuses to release while the last run here is red.
 on:
@@ -43,8 +43,16 @@ jobs:
             echo "No BENCH_* secret is set, so there is nothing to run." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # Started by hand, it tests the code it was started on, so a change is measured before it is released.
+      - name: Build DeV Code from this branch
+        if: steps.keys.outputs.run == 'true' && github.event_name == 'workflow_dispatch'
+        working-directory: packages/devcode
+        run: |
+          DEV_VERSION="0.0.0-$(git rev-parse --short HEAD)" bun run script/build.ts --single --skip-install
+          echo "$(dirname "$(ls "$PWD"/dist/devcode-linux-x64/bin/devcode)")" >> "$GITHUB_PATH"
+
       - name: Install the released DeV Code
-        if: steps.keys.outputs.run == 'true'
+        if: steps.keys.outputs.run == 'true' && github.event_name != 'workflow_dispatch'
         run: |
           curl -fsSL https://trydev.work/install | sh
           echo "$HOME/.devcode/bin" >> "$GITHUB_PATH"
