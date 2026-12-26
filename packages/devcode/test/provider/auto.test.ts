@@ -471,6 +471,17 @@ describe("AutoProvider picks the strongest model that answers", () => {
     expect(ids(small, large)).toEqual(["org/large", "org/small"])
   })
 
+  test("published coding scores decide, not the price or the size", () => {
+    const nemotron = model("nvidia", "score-nemotron", 9)
+    const deepseek = model("amd-tokenlab", "score-deepseek", 0)
+    const unscored = model("nvidia", "score-unknown", 20)
+    AutoProvider.rate({
+      nvidia: { models: { a: { id: "score-nemotron", canonical_model_id: "nvidia/nemotron-3.5-super-vl-120b-a12b" } } },
+      "amd-tokenlab": { models: { a: { id: "score-deepseek", canonical_model_id: "deepseek/deepseek-v4.1-flash-1017" } } },
+    })
+    expect(ids(nemotron, unscored, deepseek)).toEqual(["score-deepseek", "score-unknown", "score-nemotron"])
+  })
+
   test("a model that stops answering is dropped after a few failures, however good its record", () => {
     const old = model("nvidia", "drop-old", 5)
     const next = model("groq", "drop-next", 1)

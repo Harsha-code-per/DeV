@@ -9,6 +9,7 @@ import { groupBy, mapValues, sortBy } from "remeda"
 import type { Provider } from "./provider"
 import { ProviderError } from "./error"
 import { ProviderTransform } from "./transform"
+import strengths from "./strengths.json"
 import path from "path"
 import { Global } from "@dev-ai/core/global"
 import fs from "fs/promises"
@@ -18,6 +19,7 @@ import fs from "fs/promises"
 
 export const ID = "auto"
 export const MODEL = "free"
+const SCORES: Record<string, number> = strengths
 const MAX_CANDIDATES = 8
 // ponytail: one window for every candidate; per-provider latency stats would let slow-but-good
 // providers have longer.
@@ -98,15 +100,13 @@ export function record(model: Provider.Model, ok: boolean, until?: number) {
 
 const MAX_COUNT = 10
 
-// What each model costs where it isn't free, by the catalogue's name for the model and by its listing.
+// What each model costs where it isn't free, and the catalogue's own name for it, by listing.
 const prices = new Map<string, number>()
+const names = new Map<string, string>()
 
 type Listing = { readonly id: string; readonly cost?: { readonly output: number }; readonly canonical_model_id?: string }
 
-/**
- * Learns how strong each model is from the catalogue. It lists no quality, but the same model is sold by
- * many providers, and what they charge follows how capable it is.
- */
+/** Learns from the catalogue which listings are the same model, and what each model costs where it is sold. */
 export function rate(catalog: Readonly<Record<string, { readonly models: Readonly<Record<string, Listing>> }>>) {
   const listings = Object.entries(catalog).flatMap(([provider, info]) =>
     Object.values(info.models).map((model) => ({ provider, model, name: model.canonical_model_id })),
@@ -119,13 +119,23 @@ export function rate(catalog: Readonly<Record<string, { readonly models: Readonl
     (items) => items.map((item) => item.price).toSorted((a, b) => a - b)[Math.floor(items.length / 2)],
   )
   listings.forEach((item) => {
-    const price = item.name ? medians[item.name] : undefined
+    if (!item.name) return
+    names.set(`${item.provider}/${item.model.id}`, item.name)
+    const price = medians[item.name]
     if (price) prices.set(`${item.provider}/${item.model.id}`, price)
   })
 }
 
+/**
+ * How good a model is at coding, from published benchmarks (script/strengths.ts; 0 is average, most lie
+ * between -2 and 2). A model without scores goes below most that have them: price says little about
+ * strength (r = 0.29 over 201 models), so it only orders those among themselves.
+ */
 function strength(model: Provider.Model) {
-  return prices.get(key(model)) ?? model.cost.output ?? 0
+  const known: number | undefined = SCORES[names.get(key(model)) ?? key(model)]
+  if (known !== undefined) return known
+  const price = prices.get(key(model)) ?? model.cost.output
+  return price ? 0.16 * Math.log(price) - 1.2 : -2
 }
 
 /** Working models first, then ones not tried lately, then ones that fail more than they answer. */
