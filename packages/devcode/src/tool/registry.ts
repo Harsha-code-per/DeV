@@ -36,6 +36,8 @@ import { WebSearchTool } from "./websearch"
 import { AdvisorTool } from "./advisor"
 import { ExternalAgent, ExternalAgentTool } from "./external-agent"
 import { LspTool } from "./lsp"
+import { DesktopTool } from "./desktop"
+import { Desktop } from "@/desktop"
 import * as Truncate from "./truncate"
 import { ApplyPatchTool } from "./apply_patch"
 import { Glob } from "@dev-ai/core/util/glob"
@@ -108,6 +110,7 @@ const layer = Layer.effect(
     const question = yield* QuestionTool
     const todo = yield* TodoWriteTool
     const lsptool = yield* LspTool
+    const desktop = yield* DesktopTool
     const plan = yield* PlanExitTool
     const planEnter = yield* PlanEnterTool
     const goalSet = yield* GoalSetTool
@@ -239,6 +242,7 @@ const layer = Layer.effect(
           patch: Tool.init(patchtool),
           question: Tool.init(question),
           lsp: Tool.init(lsptool),
+          desktop: Tool.init(desktop),
           plan: Tool.init(plan),
           planEnter: Tool.init(planEnter),
           goal: Tool.init(goalSet),
@@ -273,6 +277,8 @@ const layer = Layer.effect(
             ...(tool.execute ? [tool.execute] : []),
             // Only offered when another coding agent's CLI is installed.
             ...(ExternalAgent.installed().length > 0 ? [tool.externalAgent] : []),
+            // For the assistant agent; every other agent is denied it.
+            ...(Desktop.supported() ? [tool.desktop] : []),
             // Language servers are off unless the config turns them on; without one the tool can't answer.
             ...(flags.experimentalLspTool && cfg.lsp ? [tool.lsp] : []),
             ...(flags.experimentalPlanMode && flags.client === "cli" ? [tool.plan, tool.planEnter, tool.goal] : []),

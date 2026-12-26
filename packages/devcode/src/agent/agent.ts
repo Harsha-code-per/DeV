@@ -11,6 +11,7 @@ import { ProviderTransform } from "@/provider/transform"
 
 import PROMPT_GENERATE from "./generate.txt"
 import PROMPT_COMPACTION from "./prompt/compaction.txt"
+import PROMPT_ASSISTANT from "./prompt/assistant.txt"
 import PROMPT_EXPLORE from "./prompt/explore.txt"
 import PROMPT_SUMMARY from "./prompt/summary.txt"
 import PROMPT_TITLE from "./prompt/title.txt"
@@ -130,6 +131,8 @@ const layer = Layer.effect(
           plan_enter: "deny",
           plan_exit: "deny",
           goal_set: "deny",
+          // Only the assistant uses the programs on the person's screen.
+          desktop: "deny",
           // mirrors github.com/github/gitignore Node.gitignore pattern for .env files
           read: {
             "*": "allow",
@@ -188,6 +191,22 @@ const layer = Layer.effect(
               user,
               // Plan mode's own plan file never asks, even when the user's rules ask for every edit.
               Permission.fromConfig({ edit: planFiles }),
+            ),
+            mode: "primary",
+            native: true,
+          },
+          assistant: {
+            name: "assistant",
+            description: "Does things on your computer: opens and uses programs, browses, finds and handles files.",
+            options: {},
+            prompt: PROMPT_ASSISTANT,
+            permission: Permission.merge(
+              defaults,
+              Permission.fromConfig({
+                question: "allow",
+                desktop: "allow",
+              }),
+              user,
             ),
             mode: "primary",
             native: true,

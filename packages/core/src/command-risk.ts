@@ -48,6 +48,8 @@ export function requestRisk(request: {
   const command = typeof request.metadata?.command === "string" ? request.metadata.command : undefined
   // Set by the shell tool from statedLimit below, since only the server sees the whole conversation.
   if (typeof request.metadata?.limit === "string") return request.metadata.limit
+  // Set by the desktop tool, which saw the button and the window.
+  if (request.permission === "desktop" && typeof request.metadata?.risk === "string") return request.metadata.risk
   const risk = request.permission === "bash" && command ? commandRisk(command) : undefined
   if (risk) return risk
   // File tools aren't sandboxed, so this is what keeps auto mode inside the project: a write outside it

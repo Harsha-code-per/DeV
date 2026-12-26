@@ -22,6 +22,7 @@ import { ExportCommand } from "./cli/cmd/export"
 import { ImportCommand } from "./cli/cmd/import"
 import { AttachCommand } from "./cli/cmd/attach"
 import { TuiThreadCommand } from "./cli/cmd/tui"
+import { AssistantCommand } from "./cli/cmd/assistant"
 import { AcpCommand } from "./cli/cmd/acp"
 import { EOL } from "os"
 import fs from "fs"
@@ -118,6 +119,7 @@ const cli = yargs(args)
   .command(CatalogCommand)
   .command(PluginsCommand)
   .command(TuiThreadCommand)
+  .command(AssistantCommand)
   .command(AttachCommand)
   .command(RunCommand)
   .command(GenerateCommand)

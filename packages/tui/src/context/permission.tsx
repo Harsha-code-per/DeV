@@ -83,6 +83,8 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
           blocked.set(request.sessionID, { row: 0, total: count.total })
           return { reply: "once" }
         }
+        // There is no safer way to press the Send button the person asked for, so they are asked straight away.
+        if (request.permission === "desktop") return undefined
         // A repeat of a refused request asks the person: their answer in the permission dialog is what lets it
         // run, which an answer to DeV's question tool can't do.
         const repeat = store.refused.some(

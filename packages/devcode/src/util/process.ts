@@ -21,8 +21,8 @@ export interface Options {
 
 export interface RunOptions extends Omit<Options, "stdout" | "stderr"> {
   nothrow?: boolean
-  /** Text written to the command's stdin. */
-  input?: string
+  /** Written to the command's stdin. */
+  input?: string | Buffer
 }
 
 export interface Result {
