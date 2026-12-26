@@ -71,7 +71,12 @@ export const pluginsHandlers = HttpApiBuilder.group(InstanceHttpApi, "plugins", 
         Effect.gen(function* () {
           const root = yield* project
           // DeV's built-in code plugins (and any npm ones) are listed too, so each can be switched off here.
-          return yield* run(async () => [...(await Marketplace.installed(root)), ...(await Marketplace.codePlugins(root))])
+          return yield* run(async () => [
+            ...(await Promise.all(
+              (await Marketplace.installed(root)).map(async (item) => ({ ...item, needs: await Marketplace.needs(item.id) })),
+            )),
+            ...(await Marketplace.codePlugins(root)),
+          ])
         }),
       )
       .handle("marketplaces", () =>
@@ -98,7 +103,7 @@ export const pluginsHandlers = HttpApiBuilder.group(InstanceHttpApi, "plugins", 
           const root = yield* project
           const result = yield* run(() => Marketplace.install(ctx.payload.id, ctx.payload.scope, root))
           reload()
-          return { id: result.id, message: `Installed ${result.id} (${result.version})`, contents: result.contents }
+          return { id: result.id, message: `Installed ${result.id} (${result.version})`, contents: result.contents, needs: result.needs }
         }),
       )
       .handle("uninstall", (ctx) =>
@@ -117,6 +122,13 @@ export const pluginsHandlers = HttpApiBuilder.group(InstanceHttpApi, "plugins", 
           )
           reload()
           return { id, message: `${ctx.payload.enabled ? "Enabled" : "Disabled"} ${id} in ${ctx.payload.scope} scope` }
+        }),
+      )
+      .handle("configure", (ctx) =>
+        Effect.gen(function* () {
+          const id = yield* run(() => Marketplace.configure(ctx.payload.id, ctx.payload.values))
+          reload()
+          return { id, message: `Saved the settings of ${id}`, needs: yield* run(() => Marketplace.needs(id)) }
         }),
       )
       .handle("update", (ctx) =>

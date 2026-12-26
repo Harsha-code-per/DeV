@@ -138,6 +138,8 @@ import type {
   PermissionV2Source,
   PluginsAvailableErrors,
   PluginsAvailableResponses,
+  PluginsConfigureErrors,
+  PluginsConfigureResponses,
   PluginsEnableErrors,
   PluginsEnableResponses,
   PluginsInstalledErrors,
@@ -2953,6 +2955,47 @@ export class Plugins extends HeyApiClient {
     )
     return (options?.client ?? this.client).post<PluginsUpdateResponses, PluginsUpdateErrors, ThrowOnError>({
       url: "/plugins/update",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Save what a plugin asks for, such as an API key
+   *
+   * Save what a plugin asks for, such as an API key
+   */
+  public configure<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      id?: string
+      values?: {
+        [key: string]: string
+      }
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "id" },
+            { in: "body", key: "values" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<PluginsConfigureResponses, PluginsConfigureErrors, ThrowOnError>({
+      url: "/plugins/configure",
       ...options,
       ...params,
       headers: {

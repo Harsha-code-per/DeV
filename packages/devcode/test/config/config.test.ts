@@ -297,6 +297,47 @@ it.instance("loads config with defaults when no files exist", () =>
   }),
 )
 
+it.instance("switching a plugin's server on or off keeps its settings, and its language server is the only one on", () =>
+  Effect.gen(function* () {
+    const test = yield* TestInstance
+    const market = path.join(test.directory, "market")
+    yield* Effect.promise(async () => {
+      await Filesystem.write(path.join(market, "one", "readme.md"), "x")
+      await Filesystem.write(
+        path.join(market, ".dev-plugin", "marketplace.json"),
+        JSON.stringify({
+          name: "merge-test",
+          owner: { name: "T" },
+          plugins: [
+            {
+              name: "one",
+              source: "./one",
+              mcpServers: { on: { command: "a" }, off: { command: "b" }, own: { command: "c" } },
+              lspServers: { go: { command: "gopls", extensionToLanguage: { ".go": "go" } } },
+            },
+          ],
+        }),
+      )
+      await Marketplace.addMarketplace(market)
+      await Marketplace.install("one@merge-test", "project", test.directory)
+      await Filesystem.write(
+        path.join(test.directory, "dev.json"),
+        JSON.stringify({
+          enabled_plugins: { "one@merge-test": true },
+          mcp: { "one:on": { enabled: true }, "one:off": { enabled: false }, "one:own": { type: "local", command: ["mine"] } },
+        }),
+      )
+    })
+    const config = yield* Config.use.get()
+    expect(config.mcp?.["one:on"]).toMatchObject({ type: "local", command: ["a"], enabled: true })
+    expect(config.mcp?.["one:off"]).toMatchObject({ type: "local", command: ["b"], enabled: false })
+    expect(config.mcp?.["one:own"]).toEqual({ type: "local", command: ["mine"] })
+    const lsp = config.lsp as Record<string, unknown>
+    expect(lsp.gopls).toBeUndefined()
+    expect(lsp.typescript).toEqual({ disabled: true })
+  }),
+)
+
 it.instance("falls back to generic username when system user info is unavailable", () =>
   Effect.gen(function* () {
     const userInfo = spyOn(os, "userInfo").mockImplementation(() => {
@@ -2259,6 +2300,6 @@ it.instance("a marketplace plugin turned on for the project adds its commands, a
     expect(config.command?.["kit:hi"]?.template).toBe("Hi")
     expect(config.agent?.["kit:helper"]?.prompt).toBe("Help.")
     expect(config.mcp?.["kit:notes"]).toEqual({ type: "local", command: ["notes-mcp"] })
-    expect(config.hooks?.Stop?.at(-1)).toEqual({ hooks: [{ type: "command", command: "echo done" }] })
+    expect(config.hooks?.Stop?.at(-1)).toMatchObject({ hooks: [{ type: "command", command: "echo done" }] })
   }),
 )

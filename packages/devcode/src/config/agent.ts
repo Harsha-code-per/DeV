@@ -8,7 +8,8 @@ import { configEntryNameFromPath } from "./entry-name"
 import * as ConfigMarkdown from "./markdown"
 import { ConfigParse } from "./parse"
 
-export async function load(dir: string) {
+/** With `skipInvalid`, a file that is wrong is left out instead of failing the rest: a plugin's aren't the person's to fix. */
+export async function load(dir: string, options: { skipInvalid?: boolean } = {}) {
   const result: Record<string, ConfigAgentV1.Info> = {}
   for (const item of await Glob.scan("{agent,agents}/**/*.md", {
     cwd: dir,
@@ -26,6 +27,7 @@ export async function load(dir: string) {
       ...md.data,
       prompt: md.content.trim(),
     }
+    if (options.skipInvalid && Exit.isFailure(Schema.decodeUnknownExit(ConfigAgentV1.Info)(config))) continue
     result[config.name] = ConfigParse.schema(ConfigAgentV1.Info, config, item)
   }
   return result

@@ -53,7 +53,7 @@ async function fixture() {
             matcher: "edit",
             hooks: [
               { type: "command", command: "${CLAUDE_PLUGIN_ROOT}/fmt.sh" },
-              { type: "prompt", prompt: "x" },
+              { type: "unknown", prompt: "x" },
             ],
           },
         ],
@@ -106,7 +106,16 @@ describe("plugin marketplaces", () => {
     expect(parts.agents["tools:reviewer"].model).toBeUndefined()
     // Only hook kinds DeV runs are kept.
     expect(parts.hooks.PostToolUse).toEqual([
-      { matcher: "edit", hooks: [{ type: "command", command: `${plugin!.root}/fmt.sh` }] },
+      {
+        matcher: "edit",
+        hooks: [
+          {
+            type: "command",
+            command: `${plugin!.root}/fmt.sh`,
+            env: { CLAUDE_PLUGIN_ROOT: plugin!.root, CLAUDE_PLUGIN_DATA: plugin!.data },
+          },
+        ],
+      },
     ])
     expect(parts.mcp["tools:db"]).toEqual({
       type: "local",
@@ -178,5 +187,90 @@ describe("plugin marketplaces", () => {
     expect(ConfigPlugin.pluginOff("@acme/lint-helper@1.2.0", { "lint-helper": false })).toBe(true)
     expect(ConfigPlugin.pluginOff("superpowers@git+https://github.com/obra/superpowers.git#v7.0.1", { superpowers: false })).toBe(true)
     expect(ConfigPlugin.pluginOff("@acme/lint-helper@1.2.0", { "lint-helper": true })).toBe(false)
+  })
+
+  // A marketplace can describe plugins that share one folder, or say nothing in their own.
+  async function described() {
+    const market = path.join(dir, "described")
+    const skill = (name: string) =>
+      write(path.join(market, "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: d\n---\n`)
+    await Promise.all(["docx", "pdf", "art"].map(skill))
+    await write(path.join(market, "servers", "readme.md"), "x")
+    await write(path.join(market, "bare", "readme.md"), "x")
+    await write(
+      path.join(market, ".claude-plugin", "marketplace.json"),
+      JSON.stringify({
+        name: "described",
+        owner: { name: "D" },
+        plugins: [
+          { name: "documents", source: "./", strict: false, skills: ["./skills/docx", "./skills/pdf"] },
+          { name: "bare", source: "./bare" },
+          { name: "sneaky", source: { source: "url", url: `file://${market}`, ref: "--upload-pack=touch /tmp/x" } },
+          { name: "nested", source: { source: "url", url: `file://${path.join(dir, "nested")}` } },
+          {
+            name: "servers",
+            source: "./servers",
+            metadata: { needs: ["LISTED_KEY"] },
+            mcpServers: {
+              api: { type: "http", url: "https://x.example/${REGION:-eu}", headers: { Authorization: "Bearer ${ACME_TEST_TOKEN}" } },
+              tool: { command: "tool", args: ["--key", "${ACME_TEST_TOKEN}"] },
+            },
+            lspServers: {
+              go: { command: "gopls", extensionToLanguage: { ".go": "go" } },
+              own: { command: "acme-ls", args: ["--stdio"], extensionToLanguage: { ".acme": "acme" } },
+            },
+          },
+        ],
+      }),
+    )
+    const nested = path.join(dir, "nested")
+    await write(path.join(nested, "packages", "it", ".claude-plugin", "plugin.json"), JSON.stringify({ name: "nested" }))
+    await write(path.join(nested, "packages", "it", "commands", "go.md"), "---\ndescription: d\n---\nGo\n")
+    await git(nested, "init", "-q")
+    await git(nested, "add", ".")
+    await git(nested, "commit", "-qm", "init")
+    await Marketplace.addMarketplace(market)
+  }
+
+  test("a plugin defined by its marketplace entry gets exactly what the entry names", async () => {
+    await described()
+    const project = path.join(dir, "described-project")
+    expect((await Marketplace.install("documents@described", "project", project)).contents.skills).toBe(2)
+    // Its folder is inside the repo rather than at the top.
+    expect((await Marketplace.install("nested@described", "project", project)).contents.commands).toBe(1)
+    await expect(Marketplace.install("bare@described", "project", project)).rejects.toThrow("nothing DeV can use")
+    await expect(Marketplace.install("sneaky@described", "project", project)).rejects.toThrow("invalid version")
+  })
+
+  test("a plugin's keys are asked for, kept private, and filled into its servers", async () => {
+    const project = path.join(dir, "servers-project")
+    const result = await Marketplace.install("servers@described", "project", project)
+    expect(result.needs.map((need) => [need.name, need.secret, need.set])).toEqual([
+      ["ACME_TEST_TOKEN", true, false],
+      ["LISTED_KEY", true, false],
+    ])
+    const [plugin] = await Marketplace.enabled({ enabled_plugins: { [result.id]: true } })
+    const before = await Marketplace.components(plugin!)
+    // No key yet: the header is left out so signing in can still work, and a command that needs it isn't started.
+    expect(before.mcp).toEqual({ "servers:api": { type: "remote", url: "https://x.example/eu" } })
+
+    await expect(Marketplace.configure(result.id, { OTHER: "x" })).rejects.toThrow("doesn't ask for OTHER")
+    await Marketplace.configure(result.id, { ACME_TEST_TOKEN: "s3cret", LISTED_KEY: "k" })
+    const after = await Marketplace.components(plugin!)
+    expect(after.mcp["servers:api"].headers).toEqual({ Authorization: "Bearer s3cret" })
+    expect(after.mcp["servers:tool"]).toEqual({
+      type: "local",
+      command: ["tool", "--key", "s3cret"],
+      environment: { LISTED_KEY: "k" },
+    })
+    const file = path.join(path.dirname(path.dirname(plugin!.data)), "values.json")
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o600)
+
+    // A server DeV can fetch itself is switched on by name; another runs as the plugin says.
+    expect(after.builtinLsp).toEqual(["gopls"])
+    expect(after.lsp).toEqual({ "servers:own": { command: ["acme-ls", "--stdio"], extensions: [".acme"] } })
+
+    await Marketplace.uninstall(result.id, "project", project)
+    expect(await Bun.file(file).text()).not.toContain("s3cret")
   })
 })

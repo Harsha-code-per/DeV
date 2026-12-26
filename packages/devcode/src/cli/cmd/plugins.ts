@@ -1,10 +1,11 @@
 import path from "path"
 import { cmd } from "./cmd"
 import { UI } from "../ui"
+import * as prompts from "@clack/prompts"
 import { Marketplace } from "@/marketplace"
 import { Process } from "@/util/process"
 
-const ACTIONS = ["list", "search", "install", "uninstall", "enable", "disable", "update", "marketplace"] as const
+const ACTIONS = ["list", "search", "install", "uninstall", "enable", "disable", "update", "configure", "marketplace"] as const
 
 export const PluginsCommand = cmd({
   command: "plugins <action> [target..]",
@@ -13,7 +14,7 @@ export const PluginsCommand = cmd({
     yargs
       .positional("action", {
         describe:
-          "list | search [words] | install <plugin[@marketplace]> | uninstall | enable | disable | update [plugin] | marketplace add|list|update|remove",
+          "list | search [words] | install <plugin[@marketplace]> | uninstall | enable | disable | update [plugin] | configure <plugin> [NAME=value..] | marketplace add|list|update|remove",
         choices: ACTIONS,
       })
       .positional("target", {
@@ -31,7 +32,8 @@ export const PluginsCommand = cmd({
     const project = await projectRoot()
     const [first, ...rest] = args.target ?? []
     const scope = args.scope
-    await Marketplace.ensureFromFiles(project)
+    // What shows or installs from the list needs it current; the rest should answer at once.
+    await Marketplace.ensureFromFiles(project, args.action === "search" || args.action === "install")
 
     if (args.action === "marketplace") return marketplace(first, rest)
 
@@ -84,7 +86,15 @@ export const PluginsCommand = cmd({
       const result = await Marketplace.install(first, scope, project)
       UI.println(`Installed ${result.id} (${result.version}) for ${scopeText(scope)}.`)
       UI.println(`  ${describe(result.contents)}`)
+      await ask(result.id, result.needs)
       UI.println("  It loads in the next session.")
+      return
+    }
+    if (args.action === "configure") {
+      const given = rest.map((item) => item.split(/=(.*)/s))
+      if (given.length === 0) return ask(first, await Marketplace.needs(first), true)
+      if (given.some((item) => item.length < 2)) throw new Error("Give each value as NAME=value")
+      UI.println(`Saved the settings of ${await Marketplace.configure(first, Object.fromEntries(given))}.`)
       return
     }
     if (args.action === "uninstall") {
@@ -95,6 +105,25 @@ export const PluginsCommand = cmd({
     UI.println(`${args.action === "enable" ? "Enabled" : "Disabled"} ${id} in ${scope} scope.`)
   },
 })
+
+/** Asks for what a plugin needs, such as an API key. Without a terminal to ask in, says how to give it. */
+async function ask(id: string, needs: Awaited<ReturnType<typeof Marketplace.needs>>, again = false) {
+  const wanted = again ? needs : needs.filter((need) => !need.set)
+  if (wanted.length === 0) {
+    if (again) UI.println(`${id} doesn't ask for any settings.`)
+    return
+  }
+  if (!process.stdin.isTTY) {
+    UI.println(`  It needs ${wanted.map((need) => need.name).join(", ")}. Set them with \`devcode plugins configure ${id}\`.`)
+    return
+  }
+  for (const need of wanted) {
+    const message = `${need.title ?? need.name}${need.description ? `: ${need.description}` : ""} (Enter to ${need.set ? "keep it" : "skip"})`
+    const value = need.secret ? await prompts.password({ message }) : await prompts.text({ message })
+    if (prompts.isCancel(value)) return
+    if (value?.trim()) await Marketplace.configure(id, { [need.name]: value.trim() })
+  }
+}
 
 async function marketplace(action: string | undefined, rest: string[]) {
   if (action === "add") {
@@ -131,6 +160,7 @@ function describe(contents: Awaited<ReturnType<typeof Marketplace.contents>>) {
     contents.agents && count(contents.agents, "agent"),
     contents.hooks && `${count(contents.hooks, "hook")} (these run commands on your machine)`,
     contents.mcp.length > 0 && `MCP servers: ${contents.mcp.join(", ")}`,
+    contents.lsp.length > 0 && `language servers: ${contents.lsp.join(", ")}`,
   ].filter(Boolean)
   return parts.length > 0
     ? `Contains ${parts.join(", ")}.`

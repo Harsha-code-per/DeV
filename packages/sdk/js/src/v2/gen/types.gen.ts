@@ -2077,6 +2077,9 @@ export type Config = {
              * Seconds before the hook is stopped (default 60)
              */
             timeout?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+            env?: {
+              [key: string]: string
+            }
           }
         | {
             type: "http"
@@ -2128,6 +2131,9 @@ export type Config = {
              * Seconds before the hook is stopped (default 60)
              */
             timeout?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+            env?: {
+              [key: string]: string
+            }
           }
         | {
             type: "http"
@@ -2179,6 +2185,9 @@ export type Config = {
              * Seconds before the hook is stopped (default 60)
              */
             timeout?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+            env?: {
+              [key: string]: string
+            }
           }
         | {
             type: "http"
@@ -2230,6 +2239,9 @@ export type Config = {
              * Seconds before the hook is stopped (default 60)
              */
             timeout?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+            env?: {
+              [key: string]: string
+            }
           }
         | {
             type: "http"
@@ -2281,6 +2293,9 @@ export type Config = {
              * Seconds before the hook is stopped (default 60)
              */
             timeout?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+            env?: {
+              [key: string]: string
+            }
           }
         | {
             type: "http"
@@ -2332,6 +2347,9 @@ export type Config = {
              * Seconds before the hook is stopped (default 60)
              */
             timeout?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+            env?: {
+              [key: string]: string
+            }
           }
         | {
             type: "http"
@@ -2383,6 +2401,9 @@ export type Config = {
              * Seconds before the hook is stopped (default 60)
              */
             timeout?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+            env?: {
+              [key: string]: string
+            }
           }
         | {
             type: "http"
@@ -2434,6 +2455,9 @@ export type Config = {
              * Seconds before the hook is stopped (default 60)
              */
             timeout?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+            env?: {
+              [key: string]: string
+            }
           }
         | {
             type: "http"
@@ -2485,6 +2509,9 @@ export type Config = {
              * Seconds before the hook is stopped (default 60)
              */
             timeout?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+            env?: {
+              [key: string]: string
+            }
           }
         | {
             type: "http"
@@ -2536,6 +2563,9 @@ export type Config = {
              * Seconds before the hook is stopped (default 60)
              */
             timeout?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+            env?: {
+              [key: string]: string
+            }
           }
         | {
             type: "http"
@@ -2587,6 +2617,9 @@ export type Config = {
              * Seconds before the hook is stopped (default 60)
              */
             timeout?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+            env?: {
+              [key: string]: string
+            }
           }
         | {
             type: "http"
@@ -2638,6 +2671,9 @@ export type Config = {
              * Seconds before the hook is stopped (default 60)
              */
             timeout?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+            env?: {
+              [key: string]: string
+            }
           }
         | {
             type: "http"
@@ -2689,6 +2725,9 @@ export type Config = {
              * Seconds before the hook is stopped (default 60)
              */
             timeout?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+            env?: {
+              [key: string]: string
+            }
           }
         | {
             type: "http"
@@ -2740,6 +2779,9 @@ export type Config = {
              * Seconds before the hook is stopped (default 60)
              */
             timeout?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+            env?: {
+              [key: string]: string
+            }
           }
         | {
             type: "http"
@@ -3237,6 +3279,14 @@ export type PluginError = {
   message: string
 }
 
+export type PluginNeed = {
+  name: string
+  title?: string
+  description?: string
+  secret: boolean
+  set: boolean
+}
+
 export type PluginInstalled = {
   id: string
   version: string
@@ -3245,6 +3295,7 @@ export type PluginInstalled = {
   installPath: string
   installedAt: string
   kind?: string
+  needs?: Array<PluginNeed>
 }
 
 export type PluginMarketplace = {
@@ -3261,12 +3312,14 @@ export type PluginContents = {
   agents: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
   hooks: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
   mcp: Array<string>
+  lsp: Array<string>
 }
 
 export type PluginResult = {
   id: string
   message: string
   contents?: PluginContents
+  needs?: Array<PluginNeed>
 }
 
 export type Project = {
@@ -9900,6 +9953,39 @@ export type PluginsUpdateResponses = {
 }
 
 export type PluginsUpdateResponse = PluginsUpdateResponses[keyof PluginsUpdateResponses]
+
+export type PluginsConfigureData = {
+  body?: {
+    id: string
+    values: {
+      [key: string]: string
+    }
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/plugins/configure"
+}
+
+export type PluginsConfigureErrors = {
+  /**
+   * PluginError | InvalidRequestError
+   */
+  400: PluginError | InvalidRequestError
+}
+
+export type PluginsConfigureError = PluginsConfigureErrors[keyof PluginsConfigureErrors]
+
+export type PluginsConfigureResponses = {
+  /**
+   * Saved
+   */
+  200: PluginResult
+}
+
+export type PluginsConfigureResponse = PluginsConfigureResponses[keyof PluginsConfigureResponses]
 
 export type ProjectListData = {
   body?: never

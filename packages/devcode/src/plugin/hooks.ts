@@ -396,7 +396,7 @@ async function runHooks(
         cwd,
         input: JSON.stringify(payload),
         // The project root, under both names: DeV's own and the one shared hook scripts use.
-        env: { ...process.env, DEV_PROJECT_DIR: cwd, CLAUDE_PROJECT_DIR: cwd },
+        env: { ...process.env, DEV_PROJECT_DIR: cwd, CLAUDE_PROJECT_DIR: cwd, ...hook.env },
         abort: AbortSignal.timeout((hook.timeout ?? 60) * 1000),
         nothrow: true,
       })

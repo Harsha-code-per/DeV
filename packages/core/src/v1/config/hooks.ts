@@ -7,6 +7,7 @@ export const Command = Schema.Struct({
   type: Schema.Literal("command"),
   command: Schema.String,
   timeout: Schema.optional(Schema.Number).annotate({ description: "Seconds before the hook is stopped (default 60)" }),
+  env: Schema.optional(Schema.Record(Schema.String, Schema.String)).annotate({ description: "Environment variables to set for the command" }),
 })
 
 export const Http = Schema.Struct({

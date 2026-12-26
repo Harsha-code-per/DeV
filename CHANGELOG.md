@@ -7,6 +7,10 @@ DeV Code's notable changes. DeV started as a fork of OpenCode v1.19.4 (MIT); thi
 - DeV Auto (free) picks the strongest free model that answers. It used to stay on the first model that ever worked, so stronger ones were never tried. It now ranks free models by their published coding benchmark scores, tries unproven ones in the background with one tiny request each, and moves off a model soon after it starts failing.
 - A command still running at its time limit (two minutes by default) moves to the background and keeps going. It used to be stopped, which lost half-finished image pulls, installs and builds. DeV can wait for the result, read what it prints, or stop it.
 - Faster start for people who attach files. Prompt history kept a full copy of every PDF and image (one file had grown to 35 MB); a large file is now kept as a link to where it is, and a large pasted image is left out. The file shrinks by itself the next time DeV starts.
+- The plugin marketplace lists far more, and is rebuilt twice a day: Anthropic's official plugins and skills (Word, PDF, PowerPoint and Excel files, frontend design, code review, language servers, GitHub, Linear, Playwright and about 300 more) and its community directory, each installed from its author's own repo.
+- Plugins set themselves up when you install them. DeV asks for the keys a plugin needs, keeps them in a file only you can read, and fills them into its servers and hooks; change them later in `/plugins` or with `devcode plugins configure`. An installed plugin that still needs one says so.
+- More plugins work after installing. DeV now follows what the marketplace says about a plugin, starts the language servers it brings, finds plugins kept in a subfolder of their repo, and downloads only that folder. A plugin with nothing DeV can use is refused with the reason instead of looking installed.
+- Turning a plugin's MCP server on or off in `/mcp` no longer breaks it.
 - Skills you deleted no longer come back: DeV skips the `.trash` folder some tools move them to.
 
 ## 1.0.30 (2026-12-01)

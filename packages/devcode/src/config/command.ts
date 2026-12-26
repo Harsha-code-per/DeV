@@ -10,7 +10,8 @@ import * as ConfigMarkdown from "./markdown"
 
 const decodeInfo = Schema.decodeUnknownExit(ConfigCommandV1.Info)
 
-export async function load(dir: string) {
+/** With `skipInvalid`, a file that is wrong is left out instead of failing the rest: a plugin's aren't the person's to fix. */
+export async function load(dir: string, options: { skipInvalid?: boolean } = {}) {
   const result: Record<string, ConfigCommandV1.Info> = {}
   for (const item of await Glob.scan("{command,commands}/**/*.md", {
     cwd: dir,
@@ -33,6 +34,7 @@ export async function load(dir: string) {
       result[config.name] = parsed.value
       continue
     }
+    if (options.skipInvalid) continue
     throw new InvalidError({ path: item, message: Cause.pretty(parsed.cause) }, { cause: Cause.squash(parsed.cause) })
   }
   return result

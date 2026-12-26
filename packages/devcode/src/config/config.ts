@@ -25,6 +25,7 @@ import { containsPath, type InstanceContext } from "../project/instance-context"
 import { ConfigV1 } from "@dev-ai/core/v1/config/config"
 import { RemoteAuthError } from "@dev-ai/core/v1/config/error"
 import { ConfigPermissionV1 } from "@dev-ai/core/v1/config/permission"
+import { ConfigLSPV1 } from "@dev-ai/core/v1/config/lsp"
 import { ConfigPluginV1 } from "@dev-ai/core/v1/config/plugin"
 import { ConfigAgent } from "./agent"
 import { ConfigCommand } from "./command"
@@ -508,6 +509,7 @@ const layer = Layer.effect(
 
         // Marketplace plugins turned on in any scope bring commands, agents, hooks and MCP servers, named
         // plugin:name so they never collide with the person's own. Their skills load with the other skills.
+        const lsp = { servers: {} as Record<string, unknown>, builtin: new Set<string>() }
         for (const plugin of yield* Effect.promise(() => Marketplace.enabled(result))) {
           const parts = yield* Effect.promise(() => Marketplace.components(plugin)).pipe(
             Effect.tapError((error) => Effect.logWarning("plugin failed to load", { plugin: plugin.id, error })),
@@ -516,13 +518,31 @@ const layer = Layer.effect(
           if (!parts) continue
           result.command = { ...parts.commands, ...result.command }
           result.agent = { ...parts.agents, ...result.agent }
-          result.mcp = { ...parts.mcp, ...result.mcp }
+          // Switching a plugin's server on or off saves only { "enabled": … }, which adds to its settings; it must
+          // not stand in for them.
+          for (const [key, server] of Object.entries(parts.mcp)) {
+            const own = result.mcp?.[key]
+            result.mcp = { ...result.mcp, [key]: own && "type" in own ? own : { ...server, ...own } }
+          }
+          Object.assign(lsp.servers, parts.lsp)
+          parts.builtinLsp.forEach((id) => lsp.builtin.add(id))
           const known = new Set(Object.keys(ConfigHooksV1.Info.fields))
           const hooks: Record<string, unknown[]> = { ...(result.hooks ?? {}) }
           for (const [event, list] of Object.entries(parts.hooks))
             if (known.has(event)) hooks[event] = [...(hooks[event] ?? []), ...list]
           result.hooks = hooks as Info["hooks"]
         }
+        // A plugin for one language turns on that language's server, not all the others. "lsp": false still wins.
+        if (result.lsp !== false && (lsp.builtin.size > 0 || Object.keys(lsp.servers).length > 0))
+          result.lsp = {
+            ...(result.lsp === undefined
+              ? Object.fromEntries(
+                  ConfigLSPV1.builtinServerIds.filter((id) => !lsp.builtin.has(id)).map((id) => [id, { disabled: true }]),
+                )
+              : {}),
+            ...lsp.servers,
+            ...(typeof result.lsp === "object" ? result.lsp : {}),
+          } as Info["lsp"]
 
         if (process.env.DEV_CONFIG_CONTENT) {
           const source = "DEV_CONFIG_CONTENT"

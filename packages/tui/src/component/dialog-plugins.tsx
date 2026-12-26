@@ -6,8 +6,9 @@ import { useToast } from "../ui/toast"
 import { useSDK } from "../context/sdk"
 
 type Scope = "user" | "project" | "local"
+type Need = { name: string; title?: string; description?: string; set: boolean }
 type Choice =
-  | { kind: "installed"; id: string; enabled: boolean; scope?: Scope; code: boolean }
+  | { kind: "installed"; id: string; enabled: boolean; scope?: Scope; code: boolean; needs: Need[] }
   | { kind: "available"; id: string }
   | { kind: "marketplace"; name: string }
   | { kind: "add" }
@@ -70,9 +71,9 @@ export function DialogPlugins() {
     const installedIds = new Set(value.installed.map((item) => item.id))
     return [
       ...value.installed.map((item) => ({
-        value: { kind: "installed", id: item.id, enabled: item.enabled, scope: item.scope, code: item.kind === "code" } as Choice,
+        value: { kind: "installed", id: item.id, enabled: item.enabled, scope: item.scope, code: item.kind === "code", needs: item.needs ?? [] } as Choice,
         title: `${item.enabled ? "●" : "○"} ${item.id}`,
-        description: `${item.kind === "code" ? "code plugin" : item.version}${item.scope ? ` · ${item.scope}` : ""}${item.enabled ? "" : " · off"}`,
+        description: `${item.kind === "code" ? "code plugin" : item.version}${item.scope ? ` · ${item.scope}` : ""}${item.enabled ? "" : " · off"}${missing(item.needs) ? ` · needs ${missing(item.needs)}` : ""}`,
         category: "Installed",
       })),
       ...value.available
@@ -132,6 +133,30 @@ export function DialogPlugins() {
       />
     ))
 
+  // One box per value, in turn; leaving one empty skips it.
+  const ask = (id: string, needs: Need[]) => {
+    const [need, ...rest] = needs
+    if (!need) return reopen()
+    dialog.replace(() => (
+      <DialogPrompt
+        title={`${id.split("@")[0]} needs ${need.title ?? need.name}`}
+        placeholder={need.set ? "Already set; type a new one to change it" : "Paste it here, or leave empty to skip"}
+        description={() => <text>{need.description ?? "It is kept on this computer, in a file only you can read."}</text>}
+        onConfirm={(value) => {
+          if (!value.trim()) return ask(id, rest)
+          sdk.client.plugins
+            .configure({ id, values: { [need.name]: value.trim() } }, { throwOnError: true })
+            .then(() => {
+              toast.show({ variant: "success", message: `Saved ${need.title ?? need.name}. ${APPLIES}` })
+              ask(id, rest)
+            })
+            .catch(fail)
+        }}
+        onCancel={reopen}
+      />
+    ))
+  }
+
   const install = (id: string) =>
     dialog.replace(() => (
       <DialogSelect<Scope>
@@ -150,6 +175,7 @@ export function DialogPlugins() {
                     contents.agents && count(contents.agents, "agent"),
                     contents.hooks && `${count(contents.hooks, "hook")} that run commands`,
                     contents.mcp.length > 0 && `MCP: ${contents.mcp.join(", ")}`,
+                    contents.lsp.length > 0 && `language servers: ${contents.lsp.join(", ")}`,
                   ].filter(Boolean)
                 : []
               toast.show({
@@ -157,7 +183,7 @@ export function DialogPlugins() {
                 message: `${result.data?.message}. ${parts.length > 0 ? `Adds ${parts.join(", ")}. ` : ""}${APPLIES}`,
                 duration: 8000,
               })
-              reopen()
+              ask(result.data?.id ?? id, (result.data?.needs ?? []).filter((need) => !need.set))
             })
             .catch(fail)
         }}
@@ -168,6 +194,9 @@ export function DialogPlugins() {
     const scope = item.scope ?? "user"
     const actions = [
       { value: "toggle", title: item.enabled ? "Turn off" : "Turn on", description: `in ${scope} scope` },
+      ...(item.needs.length > 0
+        ? [{ value: "configure" as const, title: "Settings", description: item.needs.map((need) => need.title ?? need.name).join(", ") }]
+        : []),
       { value: "update", title: "Update", description: "to the version its marketplace lists now" },
       { value: "uninstall", title: "Uninstall", description: `remove from ${scope} scope` },
     ] as const
@@ -178,6 +207,7 @@ export function DialogPlugins() {
         title={item.id}
         options={[...shown]}
         onSelect={(option) => {
+          if (option.value === "configure") return ask(item.id, item.needs)
           const request =
             option.value === "toggle"
               ? sdk.client.plugins.enable({ id: item.id, scope, enabled: !item.enabled }, { throwOnError: true })
@@ -238,6 +268,13 @@ export function DialogPlugins() {
       }}
     />
   )
+}
+
+function missing(needs: readonly Need[] | undefined) {
+  return (needs ?? [])
+    .filter((need) => !need.set)
+    .map((need) => need.title ?? need.name)
+    .join(", ")
 }
 
 function count(n: number | string, word: string) {

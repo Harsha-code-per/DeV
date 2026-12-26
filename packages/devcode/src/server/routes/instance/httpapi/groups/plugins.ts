@@ -24,6 +24,14 @@ export const PluginEntry = Schema.Struct({
   needs: Schema.optional(Schema.Array(Schema.String)),
 }).annotate({ identifier: "PluginEntry" })
 
+export const PluginNeed = Schema.Struct({
+  name: Schema.String,
+  title: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  secret: Schema.Boolean,
+  set: Schema.Boolean,
+}).annotate({ identifier: "PluginNeed" })
+
 export const PluginInstalled = Schema.Struct({
   id: Schema.String,
   version: Schema.String,
@@ -33,6 +41,8 @@ export const PluginInstalled = Schema.Struct({
   installedAt: Schema.String,
   /** "code" for an npm or git code plugin (DeV's built-ins too), which can only be switched on or off here. */
   kind: Schema.optional(Schema.String),
+  /** What it asks for before it works, such as an API key. The values themselves are never sent. */
+  needs: Schema.optional(Schema.Array(PluginNeed)),
 }).annotate({ identifier: "PluginInstalled" })
 
 export const PluginMarketplace = Schema.Struct({
@@ -49,12 +59,14 @@ export const PluginContents = Schema.Struct({
   agents: Schema.Number,
   hooks: Schema.Number,
   mcp: Schema.Array(Schema.String),
+  lsp: Schema.Array(Schema.String),
 }).annotate({ identifier: "PluginContents" })
 
 export const PluginResult = Schema.Struct({
   id: Schema.String,
   message: Schema.String,
   contents: Schema.optional(PluginContents),
+  needs: Schema.optional(Schema.Array(PluginNeed)),
 }).annotate({ identifier: "PluginResult" })
 
 export class PluginError extends Schema.ErrorClass<PluginError>("PluginError")(
@@ -72,6 +84,7 @@ export const PluginsPaths = {
   uninstall: "/plugins/uninstall",
   enable: "/plugins/enable",
   update: "/plugins/update",
+  configure: "/plugins/configure",
 } as const
 
 const annotate = (identifier: string, summary: string) =>
@@ -138,6 +151,12 @@ export const PluginsApi = HttpApi.make("plugins")
           success: described(PluginResult, "Updated"),
           error: PluginError,
         }).annotateMerge(annotate("plugins.update", "Update a plugin to its marketplace's current version")),
+        HttpApiEndpoint.post("configure", PluginsPaths.configure, {
+          query: WorkspaceRoutingQuery,
+          payload: Schema.Struct({ id: Schema.String, values: Schema.Record(Schema.String, Schema.String) }),
+          success: described(PluginResult, "Saved"),
+          error: PluginError,
+        }).annotateMerge(annotate("plugins.configure", "Save what a plugin asks for, such as an API key")),
       )
       .annotateMerge(OpenApi.annotations({ title: "plugins", description: "Plugin marketplaces and installs." }))
       .middleware(InstanceContextMiddleware)

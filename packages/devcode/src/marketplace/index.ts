@@ -23,6 +23,7 @@ import { ConfigPlugin } from "@/config/plugin"
 import type { ConfigPluginV1 } from "@dev-ai/core/v1/config/plugin"
 import { Flag } from "@dev-ai/core/flag/flag"
 import { parsePluginSpecifier } from "@/plugin/shared"
+import { PluginValues } from "./values"
 
 export type Scope = "user" | "project" | "local"
 
@@ -66,6 +67,26 @@ export type Plugin = { id: string; name: string; marketplace: string; root: stri
 
 const MANIFEST_DIRS = [".dev-plugin", ".claude-plugin"]
 const NAME = /^[a-zA-Z0-9][\w.-]*$/
+
+const REFRESH_MS = 12 * 60 * 60_000
+const REFRESH_WAIT_MS = 10_000
+// What a marketplace's entry may say about a plugin, for plugins whose own folder doesn't say it.
+const ENTRY_FIELDS = ["version", "strict", "skills", "commands", "agents", "hooks", "mcpServers", "lspServers"]
+// Language servers DeV can fetch and run itself, by the program a plugin would start.
+const BUILTIN_LSP: Record<string, string> = {
+  "typescript-language-server": "typescript",
+  "pyright-langserver": "pyright",
+  gopls: "gopls",
+  "rust-analyzer": "rust",
+  clangd: "clangd",
+  jdtls: "jdtls",
+  "kotlin-lsp": "kotlin-ls",
+  "lua-language-server": "lua-ls",
+  "ruby-lsp": "ruby-lsp",
+  "csharp-ls": "csharp",
+  intelephense: "php intelephense",
+  "sourcekit-lsp": "sourcekit-lsp",
+}
 
 const root = () => path.join(Global.Path.data, "plugins")
 const knownFile = () => path.join(root(), "known_marketplaces.json")
@@ -185,7 +206,8 @@ export async function removeMarketplace(name: string) {
 
 /**
  * Adds the marketplaces config names (DeV's own index by default, or a team's in .dev/dev.json) that this machine
- * hasn't fetched yet, and (with `refresh`) refreshes any older than a day in the background.
+ * hasn't fetched yet, and (with `refresh`) refreshes any older than half a day, as DeV's own is rebuilt twice a day.
+ * It waits for that only a few seconds; a slow one finishes in the background.
  */
 export async function ensure(configured: Record<string, { source: string }> | undefined, cwd: string, refresh = true) {
   const known = await readJson<Record<string, { source: string; lastUpdated: string }>>(knownFile(), {})
@@ -198,21 +220,21 @@ export async function ensure(configured: Record<string, { source: string }> | un
       await addMarketplace(source, cwd).catch(() => undefined)
       continue
     }
-    if (refresh && Date.now() - Date.parse(existing[1].lastUpdated) > 86_400_000)
-      void updateMarketplace(existing[0]).catch(() => undefined)
+    if (refresh && Date.now() - Date.parse(existing[1].lastUpdated) > REFRESH_MS)
+      await Promise.race([updateMarketplace(existing[0]).catch(() => undefined), Bun.sleep(REFRESH_WAIT_MS)])
   }
 }
 
 /** ensure() for the command line, which has no loaded config: DeV's defaults plus the three scope files. */
-export async function ensureFromFiles(project: string) {
+export async function ensureFromFiles(project: string, refresh = false) {
   const layers = await Promise.all((["user", "project", "local"] as const).map((scope) => readConfig(scope, project)))
   const configured = Object.assign(
     {},
     DevDefaults.marketplaces as Record<string, { source: string }>,
     ...layers.map((layer) => (layer as { marketplaces?: Record<string, { source: string }> }).marketplaces ?? {}),
   )
-  // A command exits in a second, which would kill a background refresh halfway; `update` refreshes on request.
-  await ensure(configured, project, false)
+  // Only commands that show or install from the list refresh it; the others should answer at once.
+  await ensure(configured, project, refresh)
 }
 
 /** Every plugin in every added marketplace. */
@@ -244,7 +266,7 @@ export async function install(id: string, scope: Scope, project: string) {
   const market = (await marketplace(entry.marketplace))!
   const fetched = await fetchPlugin(entry, market)
   try {
-    const manifest = await readPluginManifest(fetched.dir)
+    const manifest = mergeEntry(entry, await readPluginManifest(fetched.dir))
     const version = String(manifest?.version ?? entry.version ?? fetched.sha?.slice(0, 12) ?? "unknown").replace(
       /[^\w.+-]/g,
       "-",
@@ -252,8 +274,24 @@ export async function install(id: string, scope: Scope, project: string) {
     const installPath = path.join(root(), "cache", entry.marketplace, entry.name, version)
     await fs.rm(installPath, { recursive: true, force: true })
     await fs.mkdir(path.dirname(installPath), { recursive: true })
-    await fs.cp(fetched.dir, installPath, { recursive: true })
-    await fs.rm(path.join(installPath, ".git"), { recursive: true, force: true })
+    // Links are copied as the files they point at: the folder they point into is deleted afterwards. One that
+    // leads nowhere, or out of the plugin's own repo, is left out.
+    const home = await fs.realpath(fetched.root)
+    await fs.cp(fetched.dir, installPath, {
+      recursive: true,
+      dereference: true,
+      filter: async (from) => {
+        if (path.basename(from) === ".git") return false
+        const real = await fs.realpath(from).catch(() => undefined)
+        return real !== undefined && (real === home || real.startsWith(home + path.sep))
+      },
+    })
+    if (manifest) await writeJson(path.join(installPath, MANIFEST_DIRS[0]!, "plugin.json"), manifest)
+    const found = await contents(installPath)
+    if (!Object.values(found).some((part) => (Array.isArray(part) ? part.length > 0 : part > 0))) {
+      await fs.rm(installPath, { recursive: true, force: true })
+      throw new Error(`${entry.name} has nothing DeV can use: no skills, commands, agents, hooks or servers`)
+    }
     const installed = await readInstalled()
     const previous = installed[full]
     installed[full] = { installPath, version, sha: fetched.sha, installedAt: new Date().toISOString() }
@@ -261,10 +299,33 @@ export async function install(id: string, scope: Scope, project: string) {
     if (previous && previous.installPath !== installPath)
       await fs.rm(previous.installPath, { recursive: true, force: true })
     await setEnabled(full, scope, project, true)
-    return { id: full, version, installPath, contents: await contents(installPath) }
+    return { id: full, version, installPath, contents: found, needs: await needs(full) }
   } finally {
     await fetched.cleanup()
   }
+}
+
+/** What an installed plugin asks for, such as an API key, and whether it has been given. */
+export async function needs(id: string) {
+  const item = (await readInstalled())[await resolveId(id)]
+  if (!item) throw new Error(`${id} is not installed`)
+  const manifest = (await readPluginManifest(item.installPath)) ?? {}
+  const servers = [...(await serverFiles(item.installPath, manifest)), ...(await lspFiles(item.installPath, manifest))]
+  return PluginValues.needs(
+    { servers, options: manifest.userConfig, listed: manifest.needs },
+    await PluginValues.read(await resolveId(id)),
+  )
+}
+
+/** Saves what a plugin asked for. Its servers and hooks get it the next time plugins load. */
+export async function configure(id: string, values: Record<string, string>) {
+  const full = await resolveId(id)
+  const known = new Set((await needs(full)).map((item) => item.name))
+  const unknown = Object.keys(values).filter((name) => !known.has(name))
+  if (unknown.length > 0)
+    throw new Error(`${full} doesn't ask for ${unknown.join(", ")}. It asks for: ${[...known].join(", ") || "nothing"}`)
+  await PluginValues.save(full, values)
+  return full
 }
 
 /** Turns a plugin off in a scope; removes its files when no scope uses it any more. */
@@ -281,6 +342,7 @@ export async function uninstall(id: string, scope: Scope, project: string) {
     if (installed[full]) await fs.rm(installed[full]!.installPath, { recursive: true, force: true })
     delete installed[full]
     await writeJson(installedFile(), { version: 1, plugins: installed })
+    await PluginValues.forget(full)
   }
   return full
 }
@@ -364,16 +426,22 @@ export function dataDir(id: string) {
 /** A plugin's commands, agents, hooks and MCP servers, named plugin:name, with its folder variables filled in. */
 export async function components(plugin: Plugin) {
   const manifest = (await readPluginManifest(plugin.root)) ?? {}
+  const given = await PluginValues.read(plugin.id)
+  const values = { ...PluginValues.defaults(manifest.userConfig), ...given }
   const fill = (text: string) =>
     text
       .replace(/\$\{(?:CLAUDE|DEV)_PLUGIN_ROOT\}/g, plugin.root)
       .replace(/\$\{(?:CLAUDE|DEV)_PLUGIN_DATA\}/g, plugin.data)
+      .replace(/\$\{user_config\.[\w-]+\}/g, (whole) => PluginValues.fill(whole, values) ?? whole)
+  // Servers start in the project's folder, so that is what its variable stands for there.
+  const complete = (text: string) => PluginValues.fill(fill(text).replace(/\$\{(?:CLAUDE|DEV)_PROJECT_DIR\}/g, "."), values)
+  const environment = { CLAUDE_PLUGIN_ROOT: plugin.root, CLAUDE_PLUGIN_DATA: plugin.data, ...PluginValues.environment(values) }
   const prefix = (record: Record<string, any>) =>
     Object.fromEntries(Object.entries(record).map(([key, value]) => [`${plugin.name}:${key}`, value]))
 
   const commands = prefix(
     Object.fromEntries(
-      Object.entries(await ConfigCommand.load(plugin.root).catch(() => ({}))).map(([key, value]) => [
+      Object.entries(await ConfigCommand.load(plugin.root, { skipInvalid: true }).catch(() => ({}))).map(([key, value]) => [
         key,
         { ...value, template: fill(value.template), model: value.model?.includes("/") ? value.model : undefined },
       ]),
@@ -381,7 +449,7 @@ export async function components(plugin: Plugin) {
   )
   const agents = prefix(
     Object.fromEntries(
-      Object.entries(await ConfigAgent.load(plugin.root).catch(() => ({}))).map(([key, value]) => [
+      Object.entries(await ConfigAgent.load(plugin.root, { skipInvalid: true }).catch(() => ({}))).map(([key, value]) => [
         key,
         // Plugins often name a model by a short alias ("opus", "inherit"); without a provider/ it runs on the
         // session's own model instead of failing.
@@ -407,35 +475,52 @@ export async function components(plugin: Plugin) {
     for (const [event, matchers] of Object.entries((file.hooks ?? {}) as Record<string, any[]>)) {
       if (!Array.isArray(matchers)) continue
       const usable = matchers.flatMap((matcher) => {
-        // DeV runs command and http hooks; other kinds are skipped.
+        // Kinds DeV doesn't know are skipped. Scripts read the plugin's folder and settings from the environment.
         const list = (matcher?.hooks ?? [])
-          .filter((hook: any) => hook?.type === "command" || hook?.type === "http")
-          .map((hook: any) => (hook.type === "command" ? { ...hook, command: fill(hook.command) } : hook))
+          .filter((hook: any) => ["command", "http", "prompt", "agent"].includes(hook?.type))
+          .map((hook: any) => (hook.type === "command" ? { ...hook, command: fill(hook.command), env: environment } : hook))
         return list.length > 0 ? [{ ...(matcher.matcher ? { matcher: matcher.matcher } : {}), hooks: list }] : []
       })
       if (usable.length > 0) hooks[event] = [...(hooks[event] ?? []), ...usable]
     }
 
-  const serverFiles = [
-    await readJson<any>(path.join(plugin.root, ".mcp.json"), undefined),
-    ...(await Promise.all(
-      listOf(manifest.mcpServers).map((item) =>
-        typeof item === "string"
-          ? item.endsWith(".json")
-            ? readJson<any>(inside(plugin.root, item), undefined)
-            : undefined
-          : item,
-      ),
-    )),
-  ].filter(Boolean)
   const mcp: Record<string, any> = {}
-  for (const file of serverFiles)
-    for (const [key, server] of Object.entries((file.mcpServers ?? file) as Record<string, any>)) {
-      const converted = mcpServer(server, fill)
-      if (converted) mcp[`${plugin.name}:${key}`] = converted
+  for (const file of await serverFiles(plugin.root, manifest))
+    for (const [key, server] of Object.entries(file)) {
+      const converted = mcpServer(server, complete)
+      if (!converted) continue
+      // What its listing says the server reads from the environment, without naming it in its settings.
+      const extra = Object.fromEntries(
+        listOf(manifest.needs).flatMap((name) => (typeof name === "string" && given[name] ? [[name, given[name]]] : [])),
+      )
+      mcp[`${plugin.name}:${key}`] =
+        converted.type === "local" && Object.keys(extra).length > 0
+          ? { ...converted, environment: { ...extra, ...converted.environment } }
+          : converted
     }
 
-  return { commands, agents, hooks, mcp }
+  // A language server DeV already knows is switched on, since DeV can also fetch it; others run as given.
+  const lsp: Record<string, any> = {}
+  const builtinLsp: string[] = []
+  for (const file of await lspFiles(plugin.root, manifest))
+    for (const [key, server] of Object.entries(file)) {
+      if (typeof server?.command !== "string") continue
+      const known = BUILTIN_LSP[path.basename(server.command)]
+      if (known) {
+        builtinLsp.push(known)
+        continue
+      }
+      const command = [server.command, ...listOf(server.args)].map((part) => complete(String(part)))
+      if (command.includes(undefined)) continue
+      lsp[`${plugin.name}:${key}`] = {
+        command,
+        extensions: Object.keys(server.extensionToLanguage ?? {}),
+        ...(server.env ? { env: filledOnly(server.env, complete) } : {}),
+        ...(server.initializationOptions ? { initialization: server.initializationOptions } : {}),
+      }
+    }
+
+  return { commands, agents, hooks, mcp, lsp, builtinLsp }
 }
 
 /**
@@ -450,6 +535,8 @@ export async function skillPatterns(root: string) {
       const dir = path.relative(root, inside(root, item))
       return dir ? [`${dir}/SKILL.md`, `${dir}/*/SKILL.md`] : []
     })
+  // Several plugins can share one folder, each naming its own skills there: those are then all it has.
+  if (manifest.strict === false && named.length > 0) return named
   return ["SKILL.md", "skills/*/SKILL.md", ...named]
 }
 
@@ -458,17 +545,19 @@ export async function contents(dir: string) {
   const plugin: Plugin = { id: "x@x", name: "x", marketplace: "x", root: dir, data: "" }
   const parts = await components(plugin)
   return {
-    skills: (
-      await Promise.all(
-        (await skillPatterns(dir)).map(
-          async (pattern) => (await Array.fromAsync(new Bun.Glob(pattern).scan({ cwd: dir, dot: true }))).length,
-        ),
-      )
-    ).reduce((a, b) => a + b, 0),
+    skills: new Set(
+      (
+        await Promise.all(
+          (await skillPatterns(dir)).map((pattern) => Array.fromAsync(new Bun.Glob(pattern).scan({ cwd: dir, dot: true }))),
+        )
+      ).flat(),
+    ).size,
     commands: Object.keys(parts.commands).length,
     agents: Object.keys(parts.agents).length,
     hooks: Object.values(parts.hooks).reduce((sum, list) => sum + list.length, 0),
-    mcp: Object.keys(parts.mcp).map((key) => key.slice(2)),
+    // From its settings, so a server still waiting for its key is named too.
+    mcp: (await serverFiles(dir, (await readPluginManifest(dir)) ?? {})).flatMap(Object.keys),
+    lsp: [...parts.builtinLsp, ...Object.keys(parts.lsp).map((key) => key.slice(2))],
   }
 }
 
@@ -520,6 +609,35 @@ async function clone(url: string, ref: string | undefined, dest: string, sha?: s
   await Process.run(["git", "clone", "-q", "--depth", "1", ...(ref ? ["--branch", ref] : []), url, dest], { env })
 }
 
+/** Where a plugin is in its repo when its listing names only the repo: usually the top, otherwise the folder with its manifest. */
+async function pluginFolder(repo: string, name: string) {
+  if (await readPluginManifest(repo)) return repo
+  const manifests = await Array.fromAsync(
+    new Bun.Glob("**/.{claude,dev}-plugin/plugin.json").scan({ cwd: repo, absolute: true, dot: true }),
+  )
+  const named = await Promise.all(
+    manifests.map(async (file) => ((await readJson<any>(file, undefined))?.name === name ? [path.dirname(path.dirname(file))] : [])),
+  )
+  return named.flat().toSorted((a, b) => a.length - b.length)[0] ?? repo
+}
+
+/** Clones a repo but downloads only one folder's files, as some hold hundreds of plugins or a whole product. */
+async function cloneFolder(url: string, ref: string | undefined, dest: string, folder: string) {
+  if (!folder) return clone(url, undefined, dest, ref)
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" }
+  const git = (...args: string[]) => Process.run(["git", "-C", dest, ...args], { env })
+  await fs.mkdir(dest, { recursive: true })
+  await git("init", "-q")
+  await git("remote", "add", "origin", url)
+  await git("sparse-checkout", "set", "--", folder)
+  await git("fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", ref ?? "HEAD")
+  await git("-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD")
+  // A link to shared files elsewhere in the repo needs those too.
+  const links = await Array.fromAsync(new Bun.Glob("**/*").scan({ cwd: path.join(dest, folder), dot: true, onlyFiles: false, absolute: true }))
+  const dangling = await Promise.all(links.map((file) => fs.stat(file).then(() => false, () => true)))
+  if (dangling.some(Boolean)) await git("sparse-checkout", "disable")
+}
+
 async function head(dir: string) {
   const out = await Process.text(["git", "-C", dir, "rev-parse", "HEAD"], { nothrow: true })
   return /^[0-9a-f]{40}$/.test(out.text.trim()) ? out.text.trim() : undefined
@@ -530,28 +648,28 @@ async function fetchPlugin(entry: Entry, market: Marketplace) {
   const none = async () => {}
   if (typeof source === "string") {
     const dir = inside(market.root, source)
-    return { dir, sha: await head(market.root), cleanup: none }
+    return { dir, root: market.root, sha: await head(market.root), cleanup: none }
   }
   const staging = path.join(root(), "cache", `.fetching-${process.pid}-${Date.now()}`)
   const cleanup = () => fs.rm(staging, { recursive: true, force: true })
   try {
-    if (source.source === "github" && typeof source.repo === "string") {
-      await clone(
-        `https://github.com/${source.repo}.git`,
-        source.ref as string | undefined,
-        staging,
-        source.sha as string | undefined,
-      )
-      return { dir: staging, sha: await head(staging), cleanup }
-    }
-    if (source.source === "url" && typeof source.url === "string") {
-      await clone(source.url, source.ref as string | undefined, staging, source.sha as string | undefined)
-      return { dir: staging, sha: await head(staging), cleanup }
-    }
-    if (source.source === "git-subdir" && typeof source.url === "string" && typeof source.path === "string") {
-      const [url] = gitUrl(source.url)
-      await clone(url, source.ref as string | undefined, staging, source.sha as string | undefined)
-      return { dir: inside(staging, source.path), sha: await head(staging), cleanup }
+    const url =
+      source.source === "github" && typeof source.repo === "string"
+        ? `https://github.com/${source.repo}.git`
+        : (source.source === "url" || source.source === "git-subdir") && typeof source.url === "string"
+          ? gitUrl(source.url)[0]
+          : undefined
+    if (url) {
+      // Some name the manifest inside the plugin's folder rather than the folder.
+      const folder = "path" in source && typeof source.path === "string" ? source.path.replace(/(^|\/)\.(claude|dev)-plugin(\/.*)?$/, "") : ""
+      const dir = inside(staging, folder)
+      const ref = (source.sha ?? source.ref) as string | undefined
+      // A listing is someone else's text: a "ref" like --upload-pack=… would be an option to git, not a branch.
+      if (ref !== undefined && !/^[\w][\w./+@-]*$/.test(ref)) throw new Error(`${entry.name} names an invalid version "${ref}"`)
+      await cloneFolder(url, ref, staging, path.relative(staging, dir))
+      if (!(await fs.stat(dir).catch(() => undefined))?.isDirectory())
+        throw new Error(`${entry.name} was moved or removed: ${url} has no folder ${folder}`)
+      return { dir: folder ? dir : await pluginFolder(staging, entry.name), root: staging, sha: await head(staging), cleanup }
     }
   } catch (error) {
     await cleanup()
@@ -613,6 +731,44 @@ async function readPluginManifest(dir: string) {
   return undefined
 }
 
+/**
+ * A plugin's manifest with what its marketplace entry adds. With "strict": false the entry is the whole
+ * definition; otherwise the plugin's own manifest wins.
+ */
+function mergeEntry(entry: Entry, own: Record<string, any> | undefined) {
+  const listing = entry as Entry & Record<string, unknown>
+  const added = Object.fromEntries(ENTRY_FIELDS.flatMap((key) => (listing[key] === undefined ? [] : [[key, listing[key]]])))
+  const needed = Array.isArray(entry.metadata?.needs) ? { needs: entry.metadata.needs } : {}
+  if (Object.keys(added).length === 0 && Object.keys(needed).length === 0) return own
+  return { name: entry.name, description: entry.description, ...added, ...own, ...(listing.strict === false ? added : {}), ...needed }
+}
+
+/** The MCP servers a plugin defines, one record per file or manifest entry. */
+async function serverFiles(dir: string, manifest: Record<string, any>): Promise<Record<string, any>[]> {
+  return definitions(dir, ".mcp.json", manifest.mcpServers, "mcpServers")
+}
+
+async function lspFiles(dir: string, manifest: Record<string, any>): Promise<Record<string, any>[]> {
+  return definitions(dir, ".lsp.json", manifest.lspServers, "lspServers")
+}
+
+async function definitions(dir: string, standard: string, named: unknown, key: string) {
+  const files = await Promise.all([
+    readJson<any>(path.join(dir, standard), undefined),
+    ...listOf(named).map((item) =>
+      typeof item !== "string"
+        ? item
+        : item.endsWith(".json")
+          ? readJson<any>(inside(dir, item), undefined)
+          : undefined,
+    ),
+  ])
+  return files.flatMap((file) => {
+    const record = file?.[key] ?? file
+    return record && typeof record === "object" ? [record as Record<string, any>] : []
+  })
+}
+
 async function readInstalled() {
   return (await readJson<{ plugins?: Record<string, Installed> }>(installedFile(), {})).plugins ?? {}
 }
@@ -629,26 +785,49 @@ function listOf(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [value]
 }
 
-/** A server from .mcp.json in DeV's MCP config shape. */
-function mcpServer(server: any, fill: (text: string) => string) {
+/** A server from .mcp.json in DeV's MCP config shape, or nothing while a value its address or command needs is missing. */
+function mcpServer(server: any, fill: (text: string) => string | undefined) {
   if (!server || typeof server !== "object") return undefined
-  if (typeof server.url === "string")
+  if (typeof server.url === "string") {
+    const url = fill(server.url)
+    if (url === undefined) return undefined
+    // Without its key a header is left out, so a server that also offers signing in can still ask for that.
+    const headers = filledOnly(server.headers, fill)
     return {
-      type: "remote",
-      url: fill(server.url),
-      ...(server.headers ? { headers: server.headers } : {}),
+      type: "remote" as const,
+      url,
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      ...(server.oauth?.clientId ? { oauth: oauth(server.oauth) } : {}),
     }
-  if (typeof server.command !== "string") return undefined
-  return {
-    type: "local",
-    command: [
-      fill(server.command),
-      ...(Array.isArray(server.args) ? server.args.map((arg: unknown) => fill(String(arg))) : []),
-    ],
-    ...(server.env
-      ? { environment: Object.fromEntries(Object.entries(server.env).map(([k, v]) => [k, fill(String(v))])) }
-      : {}),
   }
+  if (typeof server.command !== "string") return undefined
+  const command = [server.command, ...listOf(server.args)].map((part) => fill(String(part)))
+  if (!command.every((part): part is string => part !== undefined)) return undefined
+  const environment = filledOnly(server.env, fill)
+  const cwd = typeof server.cwd === "string" ? fill(server.cwd) : undefined
+  return {
+    type: "local" as const,
+    command,
+    ...(cwd ? { cwd } : {}),
+    ...(Object.keys(environment).length > 0 ? { environment } : {}),
+  }
+}
+
+function oauth(input: { clientId: string; callbackPort?: number; scopes?: string | string[] }) {
+  return {
+    clientId: input.clientId,
+    ...(input.callbackPort ? { callbackPort: input.callbackPort } : {}),
+    ...(input.scopes ? { scope: listOf(input.scopes).join(" ") } : {}),
+  }
+}
+
+function filledOnly(record: Record<string, unknown> | undefined, fill: (text: string) => string | undefined) {
+  return Object.fromEntries(
+    Object.entries(record ?? {}).flatMap(([key, value]) => {
+      const filled = fill(String(value))
+      return filled === undefined ? [] : [[key, filled]]
+    }),
+  )
 }
 
 export async function configFile(scope: Scope, project: string) {
