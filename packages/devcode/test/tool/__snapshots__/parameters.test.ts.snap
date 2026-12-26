@@ -33,7 +33,7 @@ exports[`tool parameters JSON Schema (wire shape) bash 1`] = `
       "type": "boolean",
     },
     "timeout": {
-      "description": "Optional timeout in milliseconds",
+      "description": "How long to wait for the command, in milliseconds, before it moves to the background",
       "exclusiveMinimum": 0,
       "maximum": 9007199254740991,
       "minimum": -9007199254740991,

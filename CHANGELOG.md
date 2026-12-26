@@ -2,6 +2,13 @@
 
 DeV Code's notable changes. DeV started as a fork of OpenCode v1.19.4 (MIT); this file covers what DeV added or changed since then.
 
+## Unreleased
+
+- DeV Auto (free) picks the strongest free model that answers. It used to stay on the first model that ever worked, so stronger ones were never tried. It now ranks free models by strength, tries unproven ones in the background with one tiny request each, and moves off a model soon after it starts failing.
+- A command still running at its time limit (two minutes by default) moves to the background and keeps going. It used to be stopped, which lost half-finished image pulls, installs and builds. DeV can wait for the result, read what it prints, or stop it.
+- Faster start for people who attach files. Prompt history kept a full copy of every PDF and image (one file had grown to 35 MB); a large file is now kept as a link to where it is, and a large pasted image is left out. The file shrinks by itself the next time DeV starts.
+- Skills you deleted no longer come back: DeV skips the `.trash` folder some tools move them to.
+
 ## 1.0.30 (2026-12-01)
 
 - Local voice is more accurate. Choosing "On, on this computer" in /voice now adds NVIDIA's Parakeet 0.6B model (about 460 MB once), which writes the final text when you release Space; the small model still shows the live text while you talk. On 15 developer sentences read aloud by a real person, technical terms came out right 59% of the time, up from 27%, and wrong words fell from 53% to 34%; on four slow cores like a basic laptop's, it still runs about eight times faster than you speak. "On, on this computer, light" keeps only the small model and frees the space. Current voice users keep what they have until they choose.
