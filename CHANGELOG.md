@@ -11,6 +11,7 @@ DeV Code's notable changes. DeV started as a fork of OpenCode v1.19.4 (MIT); thi
 - Plugins set themselves up when you install them. DeV asks for the keys a plugin needs, keeps them in a file only you can read, and fills them into its servers and hooks; change them later in `/plugins` or with `devcode plugins configure`. An installed plugin that still needs one says so.
 - More plugins work after installing. DeV now follows what the marketplace says about a plugin, starts the language servers it brings, finds plugins kept in a subfolder of their repo, and downloads only that folder. A plugin with nothing DeV can use is refused with the reason instead of looking installed.
 - Turning a plugin's MCP server on or off in `/mcp` no longer breaks it.
+- Local voice installs again. The accurate speech model's download was replaced by its publisher on 25 December, so choosing it failed with a checksum error. DeV now fetches a fixed copy that can't change (about 660 MB).
 - Skills you deleted no longer come back: DeV skips the `.trash` folder some tools move them to.
 
 ## 1.0.30 (2026-12-01)
