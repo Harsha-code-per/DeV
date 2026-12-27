@@ -10,6 +10,7 @@ import { Global } from "@dev-ai/core/global"
 import { openUrl } from "@dev-ai/core/open"
 import { which } from "@dev-ai/core/util/which"
 import { createDevcodeClient, type GlobalEvent, type ToolPart } from "@dev-ai/sdk/v2"
+import { Speech } from "@dev-ai/tui/speech"
 import { Voice } from "@dev-ai/tui/voice"
 import { Desktop } from "@/desktop"
 import { Guard } from "@/desktop/guard"
@@ -30,8 +31,9 @@ export type Update =
   | { type: "answered"; id: string }
   | { type: "working"; on: boolean; note?: string }
   | { type: "voice"; state: "off" | "starting" | "listening" | "writing" | "missing" | "installing"; text?: string; level?: number }
+  | { type: "speech"; state: "off" | "installing" | "on"; text?: string }
 
-const PASSING = new Set(["working", "voice"])
+const PASSING = new Set(["working", "voice", "speech"])
 
 // What another `devcode assistant` may tell the open window. It can't carry a task or an answer: anything running
 // as the person, the assistant's own commands included, can reach it.
@@ -78,10 +80,14 @@ export async function window(input: { task?: string; model?: string; listen?: bo
     if (PASSING.has(update.type)) latest.set(update.type, update)
     else kept.push(update)
     pages.forEach((page) => page(update))
+    if (update.type === "say") speech.say(update.text)
+    if (update.type === "ask") speech.say(`${update.text} Should I?`)
   }
+  const speech = await aloud(tell)
 
   const submit = async (text: string) => {
     if (!text.trim()) return
+    speech.quiet()
     tell({ type: "you", text: text.trim() })
     tell({ type: "working", on: true })
     const result = await sdk.session.promptAsync({
@@ -95,7 +101,13 @@ export async function window(input: { task?: string; model?: string; listen?: bo
     tell({ type: "working", on: false })
   }
   const voice = dictation(tell, submit)
+  // It would hear itself.
+  const listen = () => {
+    speech.quiet()
+    return voice.start()
+  }
   const stop = async () => {
+    speech.quiet()
     voice.cancel()
     const working = latest.get("working")
     if (working?.type === "working" && working.on) tell({ type: "error", text: "Stopped." })
@@ -146,9 +158,10 @@ export async function window(input: { task?: string; model?: string; listen?: bo
       }
       const body = await request.json().catch(() => ({}))
       if (url.pathname === "/task") await submit(String(body.text ?? ""))
-      if (url.pathname === "/listen") await voice.start()
+      if (url.pathname === "/listen") await listen()
       if (url.pathname === "/done") await voice.finish()
       if (url.pathname === "/install") await voice.install()
+      if (url.pathname === "/speech") await speech.turn(body.on === true)
       if (url.pathname === "/stop") await stop()
       if (url.pathname === "/answer")
         await sdk.permission.reply({
@@ -166,7 +179,7 @@ export async function window(input: { task?: string; model?: string; listen?: bo
     fetch: async (request) => {
       const name = new URL(request.url).pathname.slice(1)
       if (request.method !== "POST" || !SIGNALS.some((item) => item === name)) return new Response(undefined, { status: 404 })
-      if (name === "listen") await voice.start()
+      if (name === "listen") await listen()
       if (name === "done") void voice.finish()
       if (name === "stop") await stop()
       if (name === "show") await place()
@@ -180,7 +193,7 @@ export async function window(input: { task?: string; model?: string; listen?: bo
     await show(`http://127.0.0.1:${server.port}/#${code.value}`)
     void place(old)
     if (input.task) void submit(input.task)
-    if (input.listen) void voice.start()
+    if (input.listen) void listen()
     await closed.promise
   } finally {
     await stop().catch(() => {})
@@ -323,6 +336,40 @@ function dictation(tell: (update: Update) => void, submit: (text: string) => Pro
   }
 }
 
+/** Replies read aloud. Off until the person turns it on, and then on in every window until they turn it off. */
+async function aloud(tell: (update: Update) => void) {
+  const file = Bun.file(path.join(Global.Path.state, "assistant.json"))
+  const saved = await file.json().catch(() => ({}))
+  const voice = Speech.speaker()
+  let on = saved.speech === true && (await Speech.installed())
+  let installing = false
+  tell({ type: "speech", state: on ? "on" : "off" })
+  return {
+    say(text: string) {
+      if (on) void voice.say(text)
+    },
+    quiet: () => voice.stop(),
+    async turn(wanted: boolean) {
+      if (installing) return
+      try {
+        if (wanted && !(await Speech.installed())) {
+          installing = true
+          await Speech.install((text) => tell({ type: "speech", state: "installing", text }))
+        }
+        on = wanted
+        await Bun.write(file, JSON.stringify({ ...saved, speech: on }))
+        if (on) void voice.say("I'll read my replies aloud.")
+        if (!on) voice.stop()
+      } catch (error) {
+        tell({ type: "error", text: error instanceof Error ? error.message : String(error) })
+      } finally {
+        installing = false
+        tell({ type: "speech", state: on ? "on" : "off" })
+      }
+    },
+  }
+}
+
 function stream(start: (page: (update: Update) => void) => () => void) {
   const encoder = new TextEncoder()
   let leave = () => {}
@@ -384,6 +431,16 @@ async function place(except: Desktop.Window[] = []) {
   if (!Desktop.supported()) return
   for (const end = Date.now() + OPEN_MS; Date.now() < end; await Bun.sleep(200)) {
     const found = (await windows()).find((item) => !except.some((old) => old.id === item.id))
-    if (found) return Desktop.dock(found, SIZE).catch(() => {})
+    if (!found) continue
+    // A browser still starting can go back to its own size after it was given one.
+    for (let settled = 0, tries = 0; settled < 3 && tries < 10; tries++) {
+      const now = (await windows()).find((item) => item.id === found.id)
+      if (!now) return
+      const right = now.floating && Math.abs(now.area.width - SIZE.width) < 8 && Math.abs(now.area.height - SIZE.height) < 8
+      settled = right ? settled + 1 : 0
+      if (!right) await Desktop.dock(now, SIZE).catch(() => {})
+      await Bun.sleep(300)
+    }
+    return
   }
 }

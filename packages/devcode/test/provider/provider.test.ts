@@ -121,6 +121,17 @@ it.instance("provider loaded from env variable", () =>
   }),
 )
 
+it.instance("a key works under any of its names, but one with a region beside it isn't taken for a plain key", () =>
+  Effect.gen(function* () {
+    yield* setProcessEnv("GEMINI_API_KEY", "test-gemini")
+    yield* setProcessEnv("AZURE_RESOURCE_NAME", "test-resource")
+    yield* setProcessEnv("AZURE_API_KEY", "test-azure")
+    const providers = yield* list
+    expect(providers[ProviderV2.ID.google].key).toBe("test-gemini")
+    expect(providers[ProviderV2.ID.make("azure")]?.key).toBeUndefined()
+  }),
+)
+
 it.instance("a shell key doesn't connect a provider in interactive use", () =>
   Effect.gen(function* () {
     yield* setProcessEnv("ANTHROPIC_API_KEY", "test-api-key")

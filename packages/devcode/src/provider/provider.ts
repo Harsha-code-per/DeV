@@ -1647,7 +1647,8 @@ const layer = Layer.effect(
           if (!apiKey) continue
           mergeProvider(providerID, {
             source: "env",
-            key: provider.env.length === 1 ? apiKey : undefined,
+            // Several names are either one key under different names, or a key with an account or region beside it.
+            key: provider.env.length === 1 || provider.env.every((item) => item.endsWith("_KEY")) ? apiKey : undefined,
           })
         }
 

@@ -57,12 +57,14 @@ const ACCURATE = {
 }
 const RATE = 16000
 
-const root = path.join(Global.Path.cache, "voice")
-const engineDir = path.join(root, `sherpa-onnx-${ENGINE_VERSION}`)
+export const root = path.join(Global.Path.cache, "voice")
+export const engineDir = path.join(root, `sherpa-onnx-${ENGINE_VERSION}`)
 const modelDir = path.join(root, MODEL.name)
 const accurateDir = path.join(root, ACCURATE.name)
 const accurateFiles = Object.keys(ACCURATE.files)
 const exe = path.join(engineDir, "bin", process.platform === "win32" ? "sherpa-onnx-offline.exe" : "sherpa-onnx-offline")
+// The engine's program that speaks, for speech.ts.
+export const speaker = path.join(engineDir, "bin", process.platform === "win32" ? "sherpa-onnx-offline-tts.exe" : "sherpa-onnx-offline-tts")
 // The engine's C library, which live transcription loads once and keeps in memory.
 const library =
   process.platform === "win32"
@@ -90,42 +92,45 @@ export async function removeAccurate() {
   await fs.rm(accurateDir, { recursive: true, force: true })
 }
 
+/** Downloads the engine (~25 MB), unless this computer has it with `file` in it: older installs lack newer parts. */
+export async function installEngine(progress: (text: string) => void, file = library) {
+  const engine = ENGINES[`${process.platform}-${process.arch}`]
+  if (!engine) throw new Error("The local voice engine has no build for this computer. Use cloud voice instead.")
+  if ((await Bun.file(path.join(engineDir, ".ready")).exists()) && (await Bun.file(file).exists())) return
+  const name = `sherpa-onnx-v${ENGINE_VERSION}-${engine.asset}`
+  await installArchive({
+    url: `https://github.com/k2-fsa/sherpa-onnx/releases/download/v${ENGINE_VERSION}/${name}.tar.bz2`,
+    sha256: engine.sha256,
+    label: "voice engine",
+    progress,
+    // Only the programs that write and speak and the libraries they load; the archive holds dozens of other tools.
+    keep: async (extracted, target) => {
+      const bin = path.join(extracted, name, "bin")
+      await fs.mkdir(path.join(target, "bin"), { recursive: true })
+      const files = await fs.readdir(bin)
+      await Promise.all(
+        files
+          .filter((file) => file === path.basename(exe) || file === path.basename(speaker) || file.endsWith(".dll"))
+          .map((file) => fs.copyFile(path.join(bin, file), path.join(target, "bin", file))),
+      )
+      // Beside onnxruntime.dll, which Windows looks for in the folder of the library loading it.
+      if (process.platform === "win32")
+        await fs.copyFile(path.join(extracted, name, "lib", "sherpa-onnx-c-api.dll"), library)
+      if (process.platform !== "win32") {
+        await fs.cp(path.join(extracted, name, "lib"), path.join(target, "lib"), { recursive: true })
+        await Promise.all([exe, speaker].map((file) => fs.chmod(path.join(target, "bin", path.basename(file)), 0o755)))
+      }
+    },
+    target: engineDir,
+  })
+}
+
 /**
  * Downloads the engine (~25 MB) and the light English model (~100 MB) once, and with `accurate` the accurate model
  * (~660 MB), checking the SHA-256 of each download.
  */
 export async function installLocal(progress: (text: string) => void, accurate = false) {
-  const engine = ENGINES[`${process.platform}-${process.arch}`]
-  if (!engine) throw new Error("The local voice engine has no build for this computer. Use cloud voice instead.")
-  // 1.0.3 installs had no C library on Windows; a missing library installs the engine again.
-  if (!(await Bun.file(path.join(engineDir, ".ready")).exists()) || !(await Bun.file(library).exists())) {
-    const name = `sherpa-onnx-v${ENGINE_VERSION}-${engine.asset}`
-    await installArchive({
-      url: `https://github.com/k2-fsa/sherpa-onnx/releases/download/v${ENGINE_VERSION}/${name}.tar.bz2`,
-      sha256: engine.sha256,
-      label: "voice engine",
-      progress,
-      // Only the transcriber and the libraries it loads; the archive holds dozens of other tools.
-      keep: async (extracted, target) => {
-        const bin = path.join(extracted, name, "bin")
-        await fs.mkdir(path.join(target, "bin"), { recursive: true })
-        const files = await fs.readdir(bin)
-        await Promise.all(
-          files
-            .filter((file) => file === path.basename(exe) || file.endsWith(".dll"))
-            .map((file) => fs.copyFile(path.join(bin, file), path.join(target, "bin", file))),
-        )
-        // Beside onnxruntime.dll, which Windows looks for in the folder of the library loading it.
-        if (process.platform === "win32")
-          await fs.copyFile(path.join(extracted, name, "lib", "sherpa-onnx-c-api.dll"), library)
-        if (process.platform !== "win32") {
-          await fs.cp(path.join(extracted, name, "lib"), path.join(target, "lib"), { recursive: true })
-          await fs.chmod(path.join(target, "bin", path.basename(exe)), 0o755)
-        }
-      },
-      target: engineDir,
-    })
-  }
+  await installEngine(progress)
   if (!(await Bun.file(path.join(modelDir, ".ready")).exists())) {
     await installArchive({
       url: `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${MODEL.name}.tar.bz2`,
@@ -197,7 +202,7 @@ async function download(input: {
   if (hasher.digest("hex") !== input.sha256) throw new Error(`The ${input.label} download failed its checksum`)
 }
 
-async function installArchive(input: {
+export async function installArchive(input: {
   url: string
   sha256: string
   label: string

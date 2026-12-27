@@ -32,8 +32,10 @@ button.main { background: var(--mark); border-color: var(--mark); color: var(--o
 #note { min-height: 20px; padding: 0 16px; color: var(--quiet); font-size: 13px; overflow-wrap: anywhere; }
 form { display: flex; gap: 8px; padding: 8px 16px 16px; }
 input { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
-#talk { position: relative; width: 42px; padding: 0; display: grid; place-items: center; }
-#talk svg { width: 20px; height: 20px; }
+#talk, #aloud { width: 42px; padding: 0; display: grid; place-items: center; flex: none; }
+#talk svg, #aloud svg { width: 20px; height: 20px; }
+#aloud[aria-pressed="true"] { border-color: var(--mark); }
+#aloud[aria-pressed="true"] .off, #aloud[aria-pressed="false"] .on { display: none; }
 #talk.on { background: var(--mark); border-color: var(--mark); color: var(--on-mark); box-shadow: 0 0 0 calc(var(--level, 0) * 12px) color-mix(in srgb, var(--mark) 30%, transparent); }
 [hidden] { display: none !important; }
 </style>
@@ -48,11 +50,12 @@ input { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--
 <form id="form">
   <input id="text" autocomplete="off" placeholder="Tell DeV what to do" aria-label="Tell DeV what to do">
   <button id="talk" type="button" aria-label="Talk" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+  <button id="aloud" type="button" aria-label="Read replies aloud" title="Read replies aloud (downloads a 130 MB voice the first time)" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="on" d="M16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/><path class="off" d="m17 10 4 4m0-4-4 4"/></svg></button>
   <button id="stop" type="button" hidden>Stop</button>
 </form>
 <script>
 const at = (id) => document.getElementById(id)
-const [log, note, text, talk, stop, ask] = ["log", "note", "text", "talk", "stop", "ask"].map(at)
+const [log, note, text, talk, aloud, stop, ask] = ["log", "note", "text", "talk", "aloud", "stop", "ask"].map(at)
 const rows = new Map()
 const asks = new Map()
 let key = sessionStorage.getItem("key")
@@ -108,6 +111,12 @@ const show = {
     if (!update.on) { asks.clear(); showAsk() }
     if (voice === "off" && !asks.size) note.textContent = update.on ? update.note || "Working…" : ""
   },
+  speech: (update) => {
+    aloud.setAttribute("aria-pressed", String(update.state === "on"))
+    aloud.disabled = update.state === "installing"
+    if (update.state === "installing") note.textContent = update.text
+    if (update.state !== "installing" && ["off", "missing"].includes(voice) && stop.hidden) note.textContent = ""
+  },
   voice: (update) => {
     voice = update.state
     const on = voice === "starting" || voice === "listening"
@@ -134,6 +143,7 @@ at("form").onsubmit = (event) => {
 at("allow").onclick = () => answer(true)
 at("deny").onclick = () => answer(false)
 stop.onclick = () => post("/stop")
+aloud.onclick = () => post("/speech", { on: aloud.getAttribute("aria-pressed") !== "true" })
 talk.onclick = () => post(talk.classList.contains("on") ? "/done" : "/listen")
 
 // Space talks while it is held, unless it is being typed or it presses a button.
