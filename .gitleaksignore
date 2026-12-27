@@ -86,3 +86,6 @@ eaf18d991576771ccbc3975a6c7a9358b0da8de9:packages/console/app/package.json:gener
 ee1af0fe80662b6c7c233ae3fe70ada19008bf23:packages/sdk/go/.stats.yml:generic-api-key:3
 f20ef61bc72ad830549c8a885f063b47e4a75557:packages/tui/sdk/.stats.yml:generic-api-key:3
 f884766445bbf1fbce11f1db4bc6174e72d9baa5:packages/tui/sdk/.stats.yml:generic-api-key:3
+
+# The checksum of the voice model's public tokens.txt.
+db564b370ad7cce989c97007f10c297029c376ef:packages/tui/src/voice.ts:generic-api-key:55
