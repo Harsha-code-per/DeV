@@ -2,13 +2,16 @@
 
 DeV Code's notable changes. DeV started as a fork of OpenCode v1.19.4 (MIT); this file covers what DeV added or changed since then.
 
-## 1.0.31 (2026-12-27)
+## Unreleased
 
 - DeV can use your computer. `devcode assistant` opens and uses your programs, browser and files: tell it what to do in plain words, and it looks at the screen, clicks and types, and asks before anything risky such as sending or buying. It works on Hyprland and Sway desktops on Linux so far; elsewhere it still uses your files, commands and the web. `devcode plugins disable assistant` turns it off.
 - The assistant has a window of its own: `devcode assistant --window`. Type, or hold Space and talk; Esc twice stops it. Bind keys to `devcode assistant --listen` and `devcode assistant --done` to talk to it from anywhere.
 - The assistant can read its replies aloud. The speaker button in its window turns this on; the voice runs on your computer (about 130 MB once).
 - MCP servers come back by themselves. One that crashed, or a remote one that couldn't be reached when DeV started, used to stay failed until you restarted DeV or switched it off and on.
 - A Google key set as `GEMINI_API_KEY` or `GOOGLE_API_KEY` works; DeV said it was missing.
+
+## 1.0.31 (2026-12-27)
+
 - DeV Auto (free) picks the strongest free model that answers. It used to stay on the first model that ever worked, so stronger ones were never tried. It now ranks free models by their published coding benchmark scores, tries unproven ones in the background with one tiny request each, and moves off a model soon after it starts failing.
 - A command still running at its time limit (two minutes by default) moves to the background and keeps going. It used to be stopped, which lost half-finished image pulls, installs and builds. DeV can wait for the result, read what it prints, or stop it.
 - Faster start for people who attach files. Prompt history kept a full copy of every PDF and image (one file had grown to 35 MB); a large file is now kept as a link to where it is, and a large pasted image is left out. The file shrinks by itself the next time DeV starts.
