@@ -2,7 +2,7 @@
 
 DeV Code's notable changes. DeV started as a fork of OpenCode v1.19.4 (MIT); this file covers what DeV added or changed since then.
 
-## Unreleased
+## 1.0.31 (2026-12-27)
 
 - DeV can use your computer. `devcode assistant` opens and uses your programs, browser and files: tell it what to do in plain words, and it looks at the screen, clicks and types, and asks before anything risky such as sending or buying. It works on Hyprland and Sway desktops on Linux so far; elsewhere it still uses your files, commands and the web. `devcode plugins disable assistant` turns it off.
 - The assistant has a window of its own: `devcode assistant --window`. Type, or hold Space and talk; Esc twice stops it. Bind keys to `devcode assistant --listen` and `devcode assistant --done` to talk to it from anywhere.
