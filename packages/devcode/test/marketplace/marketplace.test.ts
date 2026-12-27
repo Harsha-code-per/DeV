@@ -183,6 +183,10 @@ describe("plugin marketplaces", () => {
     await Marketplace.setEnabled("lint-helper", "project", project, false)
     const item = (await Marketplace.codePlugins(project)).find((entry) => entry.id === "lint-helper")
     expect(item).toMatchObject({ enabled: false, scope: "project" })
+    // DeV's own assistant is switched in the same place.
+    expect(await Marketplace.codePlugins(project)).toContainEqual(expect.objectContaining({ id: "assistant", enabled: true }))
+    await Marketplace.setEnabled("assistant", "project", project, false)
+    expect(await Marketplace.codePlugins(project)).toContainEqual(expect.objectContaining({ id: "assistant", enabled: false }))
     // The loader skips a plugin switched off by its short name or its package name.
     expect(ConfigPlugin.pluginOff("@acme/lint-helper@1.2.0", { "lint-helper": false })).toBe(true)
     expect(ConfigPlugin.pluginOff("superpowers@git+https://github.com/obra/superpowers.git#v7.0.1", { superpowers: false })).toBe(true)

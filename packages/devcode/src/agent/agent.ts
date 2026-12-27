@@ -296,6 +296,7 @@ const layer = Layer.effect(
           },
         }
 
+        if (cfg.enabled_plugins?.assistant === false) delete agents.assistant
         for (const [key, value] of Object.entries(cfg.agent ?? {})) {
           if (value.disable) {
             delete agents[key]

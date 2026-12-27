@@ -25,6 +25,14 @@ export const AssistantCommand = cmd({
       if (!(await Assistant.signal(args.done ? "done" : "stop"))) UI.println("The assistant's window isn't open.")
       return
     }
+    const { Marketplace } = await import("@/marketplace")
+    // The assistant works from the home folder, so that is where its switch is read.
+    const builtin = (await Marketplace.codePlugins(Global.Path.home)).find((item) => item.id === Marketplace.ASSISTANT)
+    if (!builtin?.enabled) {
+      UI.println("The assistant is turned off. Turn it on in /plugins, or with `devcode plugins enable assistant`.")
+      process.exitCode = 1
+      return
+    }
     const problem = Desktop.problem()
     if (problem) UI.println(`${problem} Until then DeV can still use your files, commands and the web.`)
     if (args.window || args.listen) {

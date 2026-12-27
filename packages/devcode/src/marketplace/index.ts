@@ -24,6 +24,7 @@ import type { ConfigPluginV1 } from "@dev-ai/core/v1/config/plugin"
 import { Flag } from "@dev-ai/core/flag/flag"
 import { parsePluginSpecifier } from "@/plugin/shared"
 import { PluginValues } from "./values"
+import { InstallationVersion } from "@dev-ai/core/installation/version"
 
 export type Scope = "user" | "project" | "local"
 
@@ -370,18 +371,25 @@ export async function update(id: string, project: string) {
   return { id: full, from: before?.version, to: after.version }
 }
 
+export const ASSISTANT = "assistant"
+
 /**
  * Code plugins (npm or git packages listed under `plugin`, DeV's built-ins included). Config layers only add to that
  * list, so each is switched off by its short name in enabled_plugins, and is on unless a scope says false.
+ * The assistant is part of DeV and not a package, but it is switched on and off in the same place.
  */
 export async function codePlugins(project: string) {
   const order = ["user", "project", "local"] as const
   const layers = await Promise.all(order.map((scope) => readConfig(scope, project)))
   const specs = [...(Flag.DEV_DISABLE_BUNDLED_DEFAULTS ? [] : DevDefaults.plugin), ...layers.flatMap((layer) => layer.plugin ?? [])]
   const named = new Map(specs.map((spec) => [ConfigPlugin.pluginNames(spec).at(-1)!, spec]))
-  return [...named].map(([id, spec]) => ({
+  const items = [...named].map(([id, spec]) => ({
     id,
     version: parsePluginSpecifier(ConfigPlugin.pluginSpecifier(spec)).version,
+  }))
+  return [...items, { id: ASSISTANT, version: InstallationVersion }].map(({ id, version }) => ({
+    id,
+    version,
     enabled: layers.reduce<boolean | undefined>((value, layer) => layer.enabled_plugins?.[id] ?? value, undefined) !== false,
     scope: order.findLast((_, index) => layers[index]?.enabled_plugins?.[id] !== undefined),
     kind: "code",

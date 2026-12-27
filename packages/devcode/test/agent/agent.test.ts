@@ -742,6 +742,16 @@ it.instance(
 )
 
 it.instance(
+  "the assistant is gone when it is switched off with the other built-ins",
+  () =>
+    Effect.gen(function* () {
+      const agents = yield* Agent.Service
+      expect((yield* agents.list()).map((agent) => agent.name)).not.toContain("assistant")
+    }),
+  { config: { enabled_plugins: { assistant: false } } },
+)
+
+it.instance(
   "defaultAgent throws when all primary agents are disabled",
   () => expectDefaultAgentError("no primary visible agent found"),
   {
