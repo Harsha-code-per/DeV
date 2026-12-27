@@ -2,7 +2,7 @@
 
 DeV Code's notable changes. DeV started as a fork of OpenCode v1.19.4 (MIT); this file covers what DeV added or changed since then.
 
-## Unreleased
+## 1.0.31 (2026-12-27)
 
 - DeV Auto (free) picks the strongest free model that answers. It used to stay on the first model that ever worked, so stronger ones were never tried. It now ranks free models by their published coding benchmark scores, tries unproven ones in the background with one tiny request each, and moves off a model soon after it starts failing.
 - A command still running at its time limit (two minutes by default) moves to the background and keeps going. It used to be stopped, which lost half-finished image pulls, installs and builds. DeV can wait for the result, read what it prints, or stop it.
