@@ -480,6 +480,67 @@ it.instance("unavailable remote server is marked failed without tools", () =>
   }),
 )
 
+it.instance("a server that couldn't be reached is used as soon as it can be", () =>
+  Effect.gen(function* () {
+    const server = yield* lifecycleServer({ capabilities: { tools: {} } })
+    let up = false
+    const gate = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          port: 0,
+          fetch: (request) =>
+            up ? fetch(new Request(server.url, request)) : new Response("unavailable", { status: 503 }),
+        }),
+      ),
+      (http) => Effect.promise(() => http.stop(true)),
+    )
+    const mcp = yield* MCP.Service
+    yield* mcp.add("late", remote(gate.url.toString(), 2_000))
+    expect((yield* mcp.status()).late?.status).toBe("failed")
+
+    up = true
+    yield* pollWithTimeout(
+      mcp.tools().pipe(Effect.map((tools) => ("late_test_tool" in tools ? true : undefined))),
+      "the server was not tried again",
+    )
+    expect((yield* mcp.status()).late?.status).toBe("connected")
+  }),
+)
+
+for (const off of [false, true])
+  it.instance(`a local server that crashes ${off ? "stays off when turned off" : "comes back"}`, () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const pidFile = path.join(test.directory, "mcp.pid")
+      const pid = Effect.promise(async () => Number(await Bun.file(pidFile).text()))
+      const mcp = yield* MCP.Service
+      yield* mcp.add("crashing", {
+        type: "local",
+        command: [process.execPath, stdioFixture],
+        environment: { MCP_LIFECYCLE_PID_FILE: pidFile },
+      })
+      const first = yield* pid
+      const reaches = (wanted: string) =>
+        pollWithTimeout(
+          mcp.status().pipe(Effect.map((all) => (all.crashing?.status === wanted ? true : undefined))),
+          `the server never became ${wanted}`,
+        )
+      process.kill(first, "SIGKILL")
+      yield* reaches("failed")
+      expect(yield* mcp.tools()).toEqual({})
+      if (off) {
+        yield* mcp.disconnect("crashing")
+        yield* Effect.sleep("2 seconds")
+        expect(yield* pid).toBe(first)
+        expect((yield* mcp.status()).crashing?.status).toBe("disabled")
+        return
+      }
+      yield* reaches("connected")
+      expect(yield* pid).not.toBe(first)
+      expect(Object.keys(yield* mcp.tools())).toEqual(["crashing_current_directory"])
+    }),
+  )
+
 it.instance("tools() prefixes sanitized server and tool names", () =>
   Effect.gen(function* () {
     const server = yield* lifecycleServer({ capabilities: { tools: {} } })

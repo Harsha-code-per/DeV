@@ -27,7 +27,7 @@ import { McpOAuthCallback } from "./oauth-callback"
 import { McpAuth } from "./auth"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { TuiEvent } from "@/server/tui-event"
-import { Cause, Effect, Exit, Fiber, Layer, Context, Schema, Stream } from "effect"
+import { Cause, Effect, Exit, Fiber, Layer, Context, Schema, Scope, Stream } from "effect"
 import { EffectBridge } from "@/effect/bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
@@ -40,6 +40,9 @@ import { Flag } from "@dev-ai/core/flag/flag"
 
 const DEFAULT_TIMEOUT = 30_000
 const MCP_START_WAIT = "2 seconds"
+// How long to wait before each new try at a server that failed; the last wait repeats for remote servers.
+const RECONNECT_WAITS = ["1 second", "10 seconds", "30 seconds", "1 minute", "5 minutes"] as const
+const STEADY_MS = 60_000
 const CLIENT_OPTIONS = {
   capabilities: {
     // https://github.com/Harsha-code-per/DeV/issues/11948
@@ -149,6 +152,9 @@ interface State {
   clients: Record<string, MCPClient>
   defs: Record<string, MCPToolDef[]>
   instructions: Record<string, string>
+  /** Tries since the server last stayed up, and when it last came up. */
+  tries: Record<string, { count: number; up: number }>
+  scope: Scope.Scope
 }
 
 export interface ServerInstructions {
@@ -473,13 +479,43 @@ const layer = Layer.effect(
       yield* Effect.tryPromise(() => client.close()).pipe(Effect.ignore)
     })
 
-    function watch(s: State, name: string, client: MCPClient, bridge: EffectBridge.Shape, timeout?: number) {
+    /**
+     * Brings back a server that dropped out or couldn't be reached, such as before the Wi-Fi is up. Only while its
+     * status is the failure it was called for: turned off, signed in or reconnected by hand, it is left alone.
+     */
+    const reconnect = Effect.fn("MCP.reconnect")(function* (s: State, name: string, mcp: ConfigMCPV1.Info) {
+      const failure = s.status[name]
+      if (failure?.status !== "failed") return
+      const tries = (s.tries[name] ??= { count: 0, up: 0 })
+      while (true) {
+        // A program that keeps crashing here won't get better by itself.
+        if (mcp.type === "local" && tries.count >= RECONNECT_WAITS.length) return
+        yield* Effect.sleep(RECONNECT_WAITS[Math.min(tries.count++, RECONNECT_WAITS.length - 1)])
+        if (s.status[name] !== failure) return
+        const result = yield* create(name, mcp)
+        if (s.status[name] !== failure) {
+          if (result.mcpClient) yield* shutdown(result.mcpClient)
+          return
+        }
+        if (!result.mcpClient && result.status.status === "failed") continue
+        if (result.mcpClient) yield* storeClient(s, name, result.mcpClient, result.defs ?? [], result.instructions, mcp)
+        else s.status[name] = result.status
+        yield* events.publish(ToolsChanged, { server: name }).pipe(Effect.ignore)
+        return
+      }
+    })
+
+    function watch(s: State, name: string, client: MCPClient, bridge: EffectBridge.Shape, mcp: ConfigMCPV1.Info) {
+      const tries = (s.tries[name] ??= { count: 0, up: 0 })
+      tries.up = Date.now()
       client.onclose = () => {
         if (s.clients[name] !== client) return
         delete s.clients[name]
         delete s.defs[name]
         delete s.instructions[name]
         s.status[name] = { status: "failed", error: "Connection closed" }
+        if (Date.now() - tries.up > STEADY_MS) tries.count = 0
+        bridge.fork(reconnect(s, name, mcp).pipe(Effect.forkIn(s.scope)))
         bridge.fork(
           Effect.logWarning("MCP connection closed", { server: name }).pipe(
             Effect.andThen(events.publish(ToolsChanged, { server: name })),
@@ -496,7 +532,7 @@ const layer = Layer.effect(
       client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
         if (s.clients[name] !== client || s.status[name]?.status !== "connected") return
 
-        const listed = await bridge.promise(McpCatalog.defs(client, timeout))
+        const listed = await bridge.promise(McpCatalog.defs(client, mcp.timeout))
         if (!listed) return
         if (s.clients[name] !== client || s.status[name]?.status !== "connected") return
 
@@ -534,6 +570,8 @@ const layer = Layer.effect(
           clients: {},
           defs: {},
           instructions: {},
+          tries: {},
+          scope: yield* Effect.scope,
         }
 
         yield* Effect.forEach(
@@ -575,12 +613,13 @@ const layer = Layer.effect(
                   s.clients[key] = result.mcpClient
                   s.defs[key] = result.defs!
                   if (result.instructions) s.instructions[key] = result.instructions
-                  watch(s, key, result.mcpClient, bridge, mcp.timeout)
+                  watch(s, key, result.mcpClient, bridge, mcp)
                   if (lazy)
                     yield* Effect.promise(() =>
                       McpLazy.write(key, mcp, { defs: result.defs ?? [], instructions: result.instructions }),
                     )
                 }
+                if (mcp.type === "remote") yield* reconnect(s, key, mcp).pipe(Effect.forkIn(s.scope))
               })
               if (!lazy) return yield* connect
               // A first start is often an npx download, and a broken server is never cached, so neither may
@@ -623,7 +662,7 @@ const layer = Layer.effect(
       client: MCPClient,
       listed: MCPToolDef[],
       instructions: string | undefined,
-      timeout?: number,
+      mcp: ConfigMCPV1.Info,
     ) {
       const bridge = yield* EffectBridge.make()
       const previous = s.clients[name]
@@ -632,7 +671,7 @@ const layer = Layer.effect(
       s.defs[name] = listed
       if (instructions) s.instructions[name] = instructions
       else delete s.instructions[name]
-      watch(s, name, client, bridge, timeout)
+      watch(s, name, client, bridge, mcp)
       if (previous) yield* Effect.tryPromise(() => previous.close()).pipe(Effect.ignore)
       return s.status[name]
     })
@@ -681,10 +720,11 @@ const layer = Layer.effect(
       if (!result.mcpClient) {
         yield* closeClient(s, name)
         delete s.clients[name]
+        if (mcp.type === "remote") yield* reconnect(s, name, mcp).pipe(Effect.forkIn(s.scope))
         return result.status
       }
 
-      return yield* storeClient(s, name, result.mcpClient, result.defs!, result.instructions, mcp.timeout)
+      return yield* storeClient(s, name, result.mcpClient, result.defs!, result.instructions, mcp)
     })
 
     const add = Effect.fn("MCP.add")(function* (name: string, mcp: ConfigMCPV1.Info) {
@@ -941,7 +981,7 @@ const layer = Layer.effect(
 
         const s = yield* InstanceState.get(state)
         yield* auth.clearOAuthState(mcpName)
-        return yield* storeClient(s, mcpName, client, listed, client.getInstructions()?.trim(), mcpConfig.timeout)
+        return yield* storeClient(s, mcpName, client, listed, client.getInstructions()?.trim(), mcpConfig)
       }
 
       const callbackPromise = McpOAuthCallback.waitForCallback(result.oauthState, mcpName)
